@@ -1,0 +1,34 @@
+#!/bin/sh
+# Compila, prueba y monta Brisa.app en ~/Applications.
+set -e
+cd "$(dirname "$0")"
+BUILD="$HOME/Library/Caches/Brisa-build"   # fuera de iCloud
+swift test --scratch-path "$BUILD" >/dev/null
+swift build -c release --scratch-path "$BUILD"
+APP="$HOME/Applications/Brisa.app"
+mkdir -p "$APP/Contents/MacOS"
+cp "$BUILD/release/Brisa" "$APP/Contents/MacOS/Brisa"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.brisa.mac</string>
+<key>CFBundleName</key><string>Brisa</string>
+<key>CFBundleExecutable</key><string>Brisa</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleDevelopmentRegion</key><string>es</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+</dict></plist>
+PLIST
+RES="$APP/Contents/Resources"
+mkdir -p "$RES"
+cp "$BUILD/release/BrisaHelper" "$RES/local.brisa.helper"
+cp Resources/instalar.sh Resources/desinstalar.sh Resources/local.brisa.helper.plist "$RES/"
+# App y componente se reconocen entre sí por la firma del mismo equipo.
+ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
+[ -n "$ID" ] || { echo "Falta un certificado Apple Development"; exit 1; }
+codesign --force --options runtime --identifier local.brisa.helper --sign "$ID" "$RES/local.brisa.helper"
+codesign --force --options runtime --sign "$ID" "$APP"
+codesign --verify --strict "$APP"
+echo "Lista: $APP"
