@@ -72,15 +72,15 @@ public struct FanGuard<Hardware: FanHardware> {
             if hardware.forcedMarker { release() }
             return
         }
-        if now - state.heartbeat > Self.timeout || now < state.heartbeat { release(); return false }
-        guard let limits = hardware.limits(), let hot = hardware.hottest() else { release(); return false }
+        if now - state.heartbeat > Self.timeout || now < state.heartbeat { release(); return }
+        guard let limits = hardware.limits(), let hot = hardware.hottest() else { release(); return }
         if !reassert(now: now) { return }
 
         // reassert puede haber reescrito la velocidad; el estado no cambia.
         state.emergency = isEmergency(hot, was: state.emergency)
         let value = state.emergency ? limits.max : state.requested
         if value != state.written {
-            guard hardware.force(rpm: value) else { release(); return false }
+            guard hardware.force(rpm: value) else { release(); return }
             state.written = value
         }
         forced = state
