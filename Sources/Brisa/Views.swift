@@ -2,67 +2,232 @@ import BrisaCore
 import Charts
 import SwiftUI
 
-enum Section_: String, CaseIterable, Identifiable {
-    case now, history, brain, settings
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .now: "Ahora"
-        case .history: "Historial"
-        case .brain: "Inteligencia"
-        case .settings: "Ajustes"
+/// Estado, temperatura y quién manda: lo primero que se lee, igual en la ventana y en la barra de menús.
+struct StatusHeader: View {
+    @Environment(Monitor.self) private var monitor
+    var large = false
+
+    var body: some View {
+        if let s = monitor.snapshot {
+            if large {
+                VStack(spacing: 10) {
+                    dial(s, size: 230)
+                    state
+                    owner
+                }
+            } else {
+                HStack(spacing: 14) {
+                    dial(s, size: 112)
+                    VStack(alignment: .leading, spacing: 6) {
+                        state
+                        owner
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        } else {
+            Label("No puedo leer los sensores. Manda macOS.", systemImage: "thermometer.medium.slash")
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
-    var icon: String {
-        switch self {
-        case .now: "waveform.path.ecg"
-        case .history: "chart.xyaxis.line"
-        case .brain: "sparkles"
-        case .settings: "slider.horizontal.3"
+
+    private func dial(_ s: Snapshot, size: CGFloat) -> some View {
+        let fraction = s.fan.map { ($0.rpm - $0.minRPM) / ($0.maxRPM - $0.minRPM) } ?? 0
+        return FanDial(rpm: s.fan?.rpm ?? 0, fraction: fraction, tint: monitor.heat.color, width: size / 20) {
+            Text(s.cpuAverage.degrees)
+                .font(.system(size: size * 0.29, weight: .bold, design: .rounded)).monospacedDigit()
+                .contentTransition(.numericText(value: s.cpuAverage))
+                .shadow(color: Color(nsColor: .windowBackgroundColor), radius: 8)
+                .accessibilityLabel("Procesador a \(s.cpuAverage.degrees)")
         }
+        .frame(width: size, height: size)
+    }
+
+    private var state: some View {
+        Text(monitor.heat.title)
+            .font(large ? .title2 : .headline).bold()
+            .padding(.horizontal, 14).padding(.vertical, 5)
+            .background(monitor.heat.color.opacity(0.24), in: .capsule)
+    }
+
+    @ViewBuilder private var owner: some View {
+        if !monitor.control.active {
+            Text("Lo controla macOS").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Un halo del color del estado: se nota de un vistazo si algo cambia.
+struct Glow: View {
+    @Environment(Monitor.self) private var monitor
+    var body: some View {
+        let color = monitor.heat.color
+        LinearGradient(colors: [color.opacity(0.28), color.opacity(0.06), .clear], startPoint: .top, endPoint: .bottom)
+            .animation(.easeInOut(duration: 0.8), value: monitor.heat)
+            .ignoresSafeArea()
+    }
+}
+
+/// Los tres datos que acompañan al estado, y qué está haciendo el ventilador.
+struct Readings: View {
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                tile("Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.cpuHottest.degrees)
+                tile(monitor.snapshot?.fan.map { "Ventilador \($0.word)" } ?? "Ventilador", "fan.fill", .cyan, monitor.snapshot?.fan.map { "\($0.rpm.rpmText) rpm" })
+                tile("Procesador", "cpu.fill", .purple, "\(Int((monitor.context.cpuLoad * 100).rounded())) %")
+            }
+            if monitor.control.active, let reason = monitor.decision?.reason {
+                Text(reason.text).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func tile(_ title: String, _ icon: String, _ color: Color, _ value: String?) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.title3).foregroundStyle(color.gradient).accessibilityHidden(true)
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value ?? "—").font(.headline).monospacedDigit()
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .glassEffect(.regular.tint(color.opacity(0.14)), in: .rect(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Temperatura media de la última hora, minuto a minuto.
+struct HourChart: View {
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        let now = Date()
+        let data = monitor.minutes.filter { $0.date >= now.addingTimeInterval(-3600) }
+        // Un hueco de más de dos minutos (reposo) corta la línea.
+        var segment = 0
+        let points = data.enumerated().map { i, m in
+            if i > 0, m.date.timeIntervalSince(data[i - 1].date) > 120 { segment += 1 }
+            return (minute: m, segment: segment)
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Última hora").font(.headline)
+                Spacer()
+                if let peak = monitor.lastHourPeak {
+                    Text("máximo \(peak.degrees)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Chart {
+                // Sin datos (reposo o app cerrada): línea de puntos.
+                ForEach(points.indices.dropFirst().filter { points[$0].segment != points[$0 - 1].segment }, id: \.self) { i in
+                    ForEach([points[i - 1].minute, points[i].minute]) { m in
+                        LineMark(x: .value("Hora", m.date), y: .value("Temperatura", m.temp),
+                                 series: .value("Tramo", "hueco \(i)"))
+                            .foregroundStyle(.secondary)
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+                    }
+                }
+                ForEach(points, id: \.minute.id) { p in
+                AreaMark(x: .value("Hora", p.minute.date), yStart: .value("Base", 30), yEnd: .value("Temperatura", p.minute.temp),
+                         series: .value("Tramo", p.segment))
+                    .foregroundStyle(LinearGradient(colors: [.orange.opacity(0.4), .cyan.opacity(0.05)],
+                                                    startPoint: .top, endPoint: .bottom))
+                LineMark(x: .value("Hora", p.minute.date), y: .value("Temperatura", p.minute.temp),
+                         series: .value("Tramo", p.segment))
+                    .foregroundStyle(LinearGradient(colors: [.orange, .cyan], startPoint: .top, endPoint: .bottom))
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .chartXScale(domain: now.addingTimeInterval(-3600)...now)
+            .chartYScale(domain: 30...105)
+            .chartYAxis { AxisMarks(values: [40, 70, 100]) }
+            .chartXAxis { AxisMarks(preset: .aligned, values: .automatic(desiredCount: 3)) }
+            .frame(height: 90)
+            .accessibilityLabel("Temperatura media del procesador en la última hora")
+        }
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+    }
+}
+
+struct ModePicker: View {
+    @Environment(Monitor.self) private var monitor
+    var body: some View {
+        Picker("Modo", selection: Binding(get: { monitor.selected }, set: { monitor.select($0) })) {
+            ForEach(Mode.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.large)
+        .labelsHidden()
+        .disabled(!monitor.control.installed)
+    }
+}
+
+/// Solo aparece si hay algo que saber o que hacer.
+struct Notice: View {
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        let control = monitor.control
+        if !control.installed {
+            box(.secondary) {
+                Text("Para controlar el ventilador, instala el componente. macOS pedirá tu contraseña.")
+                Button("Instalar…") { control.install() }
+                if !control.installResult.isEmpty { Text(control.installResult) }
+            }
+        } else if let problem = control.problem {
+            box(.orange) {
+                Text(problem)
+                Button("Reintentar") { monitor.select(monitor.mode) }
+            }
+        } else if monitor.heat != .good, let cause = monitor.processes.first {
+            box(monitor.heat.color) { Text("Lo provoca **\(cause.name)**") }
+        }
+    }
+
+    private func box(_ color: Color, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8, content: content)
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(color.opacity(0.16), in: .rect(cornerRadius: 10))
     }
 }
 
 struct MainView: View {
     @Environment(Monitor.self) private var monitor
-    @State private var section: Section_? = .now
     /// Con la ventana cerrada, tapada del todo o la pantalla bloqueada no se dibuja nada que dependa de los sensores.
     @State private var onScreen = true
 
     var body: some View {
-        NavigationSplitView {
-            List(Section_.allCases, selection: $section) { item in
-                Label(item.title, systemImage: item.icon).tag(item)
-            }
-            .navigationSplitViewColumnWidth(220)
-            .safeAreaInset(edge: .bottom) {
-                ControlPanel().frame(width: 190).padding(12)
-            }
-        } detail: {
-            ScrollView {
-                Group {
-                    if !onScreen {
-                        Color.clear
-                    } else {
-                        switch section ?? .now {
-                        case .now: NowView()
-                        case .history: HistoryView()
-                        case .brain: BrainView()
-                        case .settings: SettingsView()
+        ScrollView {
+            if onScreen {
+                VStack(spacing: 16) {
+                    StatusHeader(large: true)
+                    Readings()
+                    ModePicker()
+                    Notice()
+                    HourChart()
+                    // Cuando hace calor ya lo dice el aviso de arriba.
+                    if monitor.heat == .good, let top = monitor.processes.first {
+                        HStack {
+                            Text("Lo que más usa el procesador").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(top.name).lineLimit(1)
                         }
+                        .font(.callout)
                     }
                 }
-                .padding(16)
-                .transition(.opacity.combined(with: .offset(y: 10)))
-            }
-            .background(Backdrop(tint: monitor.mode.tint))
-            .animation(.smooth(duration: 0.4), value: section)
-            .navigationTitle((section ?? .now).title)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) { ModePicker() }
+                .padding(24)
             }
         }
-        .frame(minWidth: 940, minHeight: 640)
+        .frame(width: 420, height: 720)
+        .background(Glow())
         .task {
             // Si se abre con la pantalla bloqueada no llega ningún aviso: se comprueba al empezar.
             try? await Task.sleep(for: .seconds(2))
@@ -77,404 +242,28 @@ struct MainView: View {
     }
 }
 
-struct ModePicker: View {
-    @Environment(Monitor.self) private var monitor
-    var body: some View {
-        @Bindable var monitor = monitor
-        Picker("Modo", selection: $monitor.mode.animation(.spring(duration: 0.45, bounce: 0.3))) {
-            ForEach(Mode.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-    }
-}
-
-/// Lo que Brisa haría con el ventilador (todavía no lo hace).
-@MainActor func proposal(_ decision: Decision?) -> String {
-    switch decision?.command {
-    case .target(let rpm): "\(rpm.rpmText) rpm"
-    default: "Nada: manda macOS"
-    }
-}
-
-struct NowView: View {
-    @Environment(Monitor.self) private var monitor
-
-    var body: some View {
-        if let s = monitor.snapshot {
-            GlassEffectContainer(spacing: 4) {
-                VStack(spacing: 14) {
-                    HStack(spacing: 14) {
-                        fanCard(s)
-                        VStack(spacing: 14) {
-                            temperatureCard(s)
-                            HStack(spacing: 14) {
-                                small("Punto caliente", s.cpuHottest.degrees)
-                                small("Gráfica", s.gpu?.degrees ?? "—")
-                                small("Batería", s.battery?.degrees ?? "—")
-                            }
-                        }
-                    }
-                    .frame(height: 360)
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Por qué").font(.headline)
-                            Text(monitor.decision?.reason.text ?? "")
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(20).frame(maxHeight: .infinity, alignment: .top).card()
-                        processCard
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        } else {
-            ContentUnavailableView("Sin datos de sensores", systemImage: "thermometer.medium.slash",
-                                   description: Text("Brisa no puede leer el SMC de este Mac."))
-        }
-    }
-
-    private func fanCard(_ s: Snapshot) -> some View {
-        VStack(spacing: 10) {
-            if let fan = s.fan {
-                FanView(rpm: fan.rpm, fraction: (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM), tint: monitor.mode.tint)
-                    .frame(maxHeight: 210)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(fan.rpm.rpmText).font(.system(size: 44, weight: .bold)).monospacedDigit()
-                    Text("rpm ahora").foregroundStyle(.secondary)
-                }
-                Text("\(monitor.control.active ? "Brisa pide" : "Brisa propondría"): \(proposal(monitor.decision))")
-                    .font(.callout.weight(.semibold)).monospacedDigit()
-                    .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(monitor.mode.tint.opacity(0.22), in: .capsule)
-            } else {
-                Text("Este Mac no informa de ningún ventilador.")
-            }
-        }
-        .padding(18)
-        .frame(width: 340)
-        .frame(maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-    }
-
-    private func temperatureCard(_ s: Snapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Procesador, media").foregroundStyle(.secondary)
-            Text(s.cpuAverage.degrees).font(.system(size: 52, weight: .bold)).monospacedDigit()
-            Chart(Array(monitor.history.enumerated()), id: \.offset) { index, value in
-                let x = index + 60 - monitor.history.count
-                AreaMark(x: .value("s", x), yStart: .value("base", 30), yEnd: .value("°C", value))
-                    .foregroundStyle(monitor.mode.tint.opacity(0.18))
-                LineMark(x: .value("s", x), y: .value("°C", value))
-                    .foregroundStyle(monitor.mode.tint)
-            }
-            .chartXScale(domain: 0...59)
-            .chartYScale(domain: 30...105)
-            .chartXAxis(.hidden)
-            .chartYAxis { AxisMarks(values: [40, 70, 100]) }
-            .accessibilityLabel("Temperatura del procesador durante el último minuto")
-            Text("Último minuto").font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(20).frame(maxHeight: .infinity).card()
-    }
-
-    private func small(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title2.bold()).monospacedDigit()
-        }
-        .padding(14).card(18)
-    }
-
-    private var processCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Lo que más usa el procesador").font(.headline)
-            ForEach(monitor.processes) { p in
-                HStack(spacing: 10) {
-                    Text(p.name).lineLimit(1).frame(width: 130, alignment: .leading)
-                    ProgressView(value: min(p.cpu, 100), total: 100).tint(monitor.mode.tint)
-                    Text("\(Int(p.cpu.rounded())) %").monospacedDigit().frame(width: 52, alignment: .trailing)
-                }
-            }
-        }
-        .padding(20).frame(maxHeight: .infinity, alignment: .top).card()
-    }
-}
-
-struct BrainView: View {
-    @Environment(Monitor.self) private var monitor
-
-    private let ideas: [(String, String, String)] = [
-        ("Se anticipa", "chart.line.uptrend.xyaxis", "Mira lo rápido que sube la temperatura y la carga del procesador, no solo los grados."),
-        ("Entiende el momento", "moon.stars", "Menos ruido con el micrófono en uso y de noche. Más aire si la batería se calienta al cargar."),
-        ("Cambia con suavidad", "wind", "Sube como máximo 600 rpm por segundo y baja más despacio, para que no se note."),
-        ("Protecciones", "checkmark.shield", "A 95° en cualquier punto, máximo aire. Sin datos fiables, el control queda en macOS."),
-    ]
-
-    var body: some View {
-        GlassEffectContainer(spacing: 4) {
-            VStack(spacing: 14) {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], spacing: 14) {
-                    ForEach(ideas, id: \.0) { title, icon, text in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label(title, systemImage: icon).font(.headline)
-                            Text(text).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(20).frame(height: 130, alignment: .top).card()
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Curvas de cada modo").font(.headline)
-                    Chart {
-                        ForEach(Mode.allCases.filter { $0.defaultCurve != nil }) { mode in
-                            let curve = monitor.curve(for: mode)!
-                            ForEach([30, curve.start, curve.full, 105], id: \.self) { temp in
-                                LineMark(x: .value("°C", temp),
-                                         y: .value("Ventilador", min(100, max(0, (temp - curve.start) / (curve.full - curve.start) * 100))))
-                                    .foregroundStyle(by: .value("Modo", mode.title))
-                                    .lineStyle(StrokeStyle(lineWidth: mode == monitor.mode ? 4 : 2))
-                            }
-                        }
-                        if let t = monitor.snapshot?.cpuAverage {
-                            RuleMark(x: .value("Ahora", t))
-                                .foregroundStyle(.secondary)
-                                .lineStyle(StrokeStyle(dash: [4, 4]))
-                                .annotation(position: .top, alignment: .leading) { Text("ahora \(t.degrees)").font(.caption) }
-                        }
-                    }
-                    .chartForegroundStyleScale(["Inteligente": Color.cyan, "Silencio": .indigo, "Potencia": .orange])
-                    .chartXScale(domain: 30...105)
-                    .chartYScale(domain: 0...105)
-                    .chartXAxisLabel("Temperatura media (°C)")
-                    .chartYAxisLabel("Ventilador (%)")
-                    .frame(height: 220)
-                }
-                .padding(20).card()
-                learningCard
-            }
-        }
-    }
-
-    private var learningCard: some View {
-        let model = monitor.model
-        return VStack(alignment: .leading, spacing: 8) {
-            Label("Aprende tu Mac", systemImage: "brain").font(.headline)
-            if model.coefficients != nil {
-                Text("Ya tengo una estimación de cómo se enfría tu Mac y la uso, con margen limitado, en modo Inteligente.")
-                if let fan = model.fanNeeded(toHold: 72, load: 0.5) {
-                    Text("Ejemplo: con el procesador al 50 %, mantener 72° pide el ventilador al \(Int((fan * 100).rounded())) %.")
-                        .foregroundStyle(.secondary)
-                }
-            } else if model.progress < 1 {
-                Text("Recogiendo datos de tu uso normal. Se quedan en este Mac.")
-                Text("Hacen falta una hora de uso y unos diez minutos de trabajo intenso.").foregroundStyle(.secondary)
-                ProgressView(value: model.progress) { Text("\(Int(model.progress * 100)) %").font(.caption) }
-            } else {
-                Text("Tengo datos, pero aún no explican bien cómo se calienta tu Mac, así que no los uso.")
-            }
-        }
-        .padding(20).card()
-    }
-}
-
 struct MenuView: View {
-    @Environment(Monitor.self) private var monitor
     var open: () -> Void
+    var settings: () -> Void
 
     var body: some View {
-        GlassEffectContainer(spacing: 4) {
-            VStack(spacing: 12) {
-                HStack {
-                    Text("Brisa").font(.headline)
-                    Spacer()
-                }
-                ControlPanel().padding(14).card(18)
-                HStack {
-                    reading("Procesador", monitor.snapshot?.cpuAverage.degrees ?? "—")
-                    reading("Ventilador", monitor.snapshot?.fan?.rpm.rpmText ?? "—")
-                }
-                .padding(14).card(18)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                    ForEach(Mode.allCases) { mode in
-                        Button {
-                            withAnimation(.spring(duration: 0.45, bounce: 0.3)) { monitor.mode = mode }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mode.title).font(.callout.weight(.semibold))
-                                Text(mode.hint).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(monitor.mode == mode ? .regular.tint(mode.tint.opacity(0.5)).interactive() : .regular.interactive(),
-                                     in: .rect(cornerRadius: 18))
-                        .accessibilityAddTraits(monitor.mode == mode ? .isSelected : [])
-                    }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(monitor.control.active ? "Pide" : "Propondría"): \(proposal(monitor.decision))").font(.callout.weight(.semibold)).monospacedDigit()
-                    Text(monitor.decision?.reason.text ?? "").font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14).card(18)
-                HStack {
-                    Button("Abrir Brisa", action: open)
-                    Spacer()
-                    Button("Salir") { NSApp.terminate(nil) }
-                }
-                .buttonStyle(.glass)
-            }
-            .padding(14)
-        }
-        .frame(width: 320)
-    }
-
-    private func reading(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 34, weight: .bold)).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct ControlPanel: View {
-    @Environment(Monitor.self) private var monitor
-
-    var body: some View {
-        let control = monitor.control
-        VStack(alignment: .leading, spacing: 8) {
-            if control.installed {
-                Toggle("Controlar ventilador", isOn: Binding(get: { control.enabled }, set: { monitor.setControl($0) }))
-                    .toggleStyle(.switch)
-                Text(control.status).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Toggle("Abrir al iniciar sesión", isOn: Binding(get: { control.opensAtLogin }, set: { control.setOpensAtLogin($0) }))
-                    .toggleStyle(.checkbox).font(.caption)
-            } else {
-                Label("Solo lectura", systemImage: "eye").font(.callout)
-                Text("Para controlar el ventilador, instala el componente. macOS pedirá tu contraseña.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Instalar…") { control.install() }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct HistoryView: View {
-    @Environment(Monitor.self) private var monitor
-    @State private var hours = 1
-
-    var body: some View {
-        let since = Date().addingTimeInterval(Double(-hours) * 3600)
-        let data = monitor.minutes.filter { $0.date >= since }
         VStack(spacing: 14) {
-            Picker("Periodo", selection: $hours) {
-                Text("1 hora").tag(1)
-                Text("6 horas").tag(6)
-                Text("24 horas").tag(24)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
-            if data.count < 2 {
-                ContentUnavailableView("Aún no hay historial", systemImage: "clock",
-                                       description: Text("Se guarda un punto por minuto mientras Brisa está abierta."))
-            } else {
-                chart("Temperatura media del procesador (°C)", data, { $0.temp }, .orange)
-                chart("Ventilador (rpm)", data, { $0.rpm }, .cyan)
-            }
-        }
-    }
-
-    private func chart(_ title: String, _ data: [Minute], _ value: @escaping (Minute) -> Double, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            // Un hueco de más de dos minutos (reposo) corta la línea.
-            Chart(Array(segments(data).enumerated()), id: \.offset) { index, segment in
-                ForEach(segment) { m in
-                    LineMark(x: .value("Hora", m.date), y: .value(title, value(m)), series: .value("Tramo", index))
-                        .foregroundStyle(color)
-                }
-            }
-            .frame(height: 190)
-        }
-        .padding(20).card()
-    }
-
-    private func segments(_ data: [Minute]) -> [[Minute]] {
-        data.reduce(into: [[Minute]]()) { result, minute in
-            if let last = result.last?.last, minute.date.timeIntervalSince(last.date) < 120 {
-                result[result.count - 1].append(minute)
-            } else {
-                result.append([minute])
-            }
-        }
-    }
-}
-
-struct SettingsView: View {
-    @Environment(Monitor.self) private var monitor
-
-    var body: some View {
-        @Bindable var monitor = monitor
-        VStack(spacing: 14) {
-            ForEach(Mode.allCases.filter { $0.defaultCurve != nil }) { mode in
-                curveCard(mode)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Comportamiento").font(.headline)
-                Picker("En batería, el modo Inteligente usa", selection: $monitor.batteryRule) {
-                    ForEach(BatteryRule.allCases) { Text($0.title).tag($0) }
-                }
-                Toggle("Usar lo aprendido en modo Inteligente", isOn: $monitor.usesLearning)
-                Toggle("Avisarme si hay 95° o Brisa suelta el control", isOn: $monitor.notifies)
-                if monitor.notifies {
-                    HStack {
-                        Button("Probar aviso") { monitor.testNotification() }
-                        Text(monitor.notificationStatus).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                HStack {
-                    Button("Olvidar lo aprendido") { monitor.forgetLearning() }
-                    Button(monitor.control.installed ? "Reinstalar componente" : "Instalar componente") {
-                        monitor.control.install()
-                    }
-                }
-                if !monitor.control.installResult.isEmpty {
-                    Text(monitor.control.installResult).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            .padding(20).card()
-        }
-    }
-
-    private func curveCard(_ mode: Mode) -> some View {
-        let curve = monitor.curve(for: mode)!
-        return VStack(alignment: .leading, spacing: 6) {
+            StatusHeader()
+            Readings()
+            Notice()
+            ModePicker()
+            Divider()
             HStack {
-                Text(mode.title).font(.headline)
+                Button("Abrir Brisa", action: open)
                 Spacer()
-                Button("Restablecer") { monitor.setCurve(nil, for: mode) }
-                    .disabled(monitor.curves[mode] == nil)
+                Button("Ajustes…", action: settings)
+                Spacer()
+                Button("Salir") { NSApp.terminate(nil) }
             }
-            slider("Empieza a acelerar", curve.start, Curve.startRange) {
-                monitor.setCurve(Curve(start: $0, full: curve.full), for: mode)
-            }
-            slider("Llega al máximo", curve.full, 45...Curve.maxFull) {
-                monitor.setCurve(Curve(start: min(curve.start, $0 - 10), full: $0), for: mode)
-            }
+            .buttonStyle(.borderless)
         }
-        .padding(20).card()
-    }
-
-    private func slider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, set: @escaping (Double) -> Void) -> some View {
-        HStack {
-            Text(title).frame(width: 150, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: { set($0.rounded()) }), in: range)
-                .accessibilityLabel(title)
-            Text(value.degrees).monospacedDigit().frame(width: 44, alignment: .trailing)
-        }
+        .padding(16)
+        .frame(width: 330)
+        .background(Glow())
     }
 }

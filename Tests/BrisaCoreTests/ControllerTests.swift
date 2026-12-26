@@ -93,6 +93,13 @@ func emergenciaVaAlMaximoSinSuavizarNiAtender(mode: Mode) {
     #expect(rpm(settle(s, .smart))! < rpm(settle(s, .power))!)
 }
 
+@Test(arguments: [60.0, 68, 76, 80]) func silencioNuncaPideMasQueInteligente(temp: Double) {
+    for context in [Context(inCall: true), Context(isNight: true)] {
+        let s = snap(temp, hot: 82)
+        #expect(rpm(settle(s, .quiet, context))! <= rpm(settle(s, .smart, context))!)
+    }
+}
+
 @Test func trasElReposoNoArrastraHistorial() {
     var c = Controller()
     for t in 0...8 { _ = c.decide(snap(40 + Double(t)), context: Context(), mode: .smart, at: Double(t)) }

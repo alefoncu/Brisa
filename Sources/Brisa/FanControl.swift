@@ -17,6 +17,8 @@ final class FanControl {
     @ObservationIgnored private var pending = UserDefaults.standard.bool(forKey: "controlWanted")
     private(set) var active = false    // el componente confirmó que manda Brisa
     private(set) var status = "Manda macOS."
+    /// Por qué no manda Brisa aunque se le haya pedido. nil si todo va como se eligió.
+    private(set) var problem: String?
 
     /// Resultado de la última instalación; aparte de `status`, que cambia cada segundo.
     private(set) var installResult = ""
@@ -31,6 +33,7 @@ final class FanControl {
     func set(_ on: Bool) {
         wanted = on
         pending = false
+        problem = nil
         UserDefaults.standard.set(on, forKey: "controlWanted")
         on ? start() : stop("Manda macOS.")
     }
@@ -47,11 +50,13 @@ final class FanControl {
     private func start() {
         if otherAppRunning {
             status = "Cierra Macs Fan Control primero."
+            problem = "Macs Fan Control está abierto. Ciérralo y Brisa tomará el control."
             pending = wanted
             return
         }
         guard let requirement = peerRequirement(identifier: helperServiceName) else {
             status = "Esta copia de Brisa no está firmada."
+            problem = status
             return
         }
         let new = NSXPCConnection(machServiceName: helperServiceName, options: .privileged)
@@ -60,6 +65,7 @@ final class FanControl {
         new.resume()
         connection = new
         enabled = true
+        problem = nil
         status = "Conectando…"
         // Sin esto, App Nap podría retrasar el latido y el componente soltaría el mando.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
@@ -75,6 +81,7 @@ final class FanControl {
         // Se suelta antes sin dar aviso de fallo, y se recupera al terminar.
         enabled = false
         stop("Instalando…")
+        problem = nil
         defer { pending = wanted }
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
@@ -83,12 +90,14 @@ final class FanControl {
         } else {
             installResult = "Componente instalado a las \(Date().formatted(date: .omitted, time: .shortened))."
         }
+        if !wanted { status = "Manda macOS." }
         NSLog("Brisa instalar: %@", installResult)
     }
 
     private func stop(_ message: String) {
         if enabled && wanted { onUnexpectedStop?(message) }
         status = message
+        problem = wanted ? message : nil
         enabled = false
         active = false
         // Al cerrar la conexión, el componente devuelve el mando (solo si era de Brisa).

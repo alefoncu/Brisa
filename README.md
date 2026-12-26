@@ -8,16 +8,19 @@ No mira solo los grados: tiene en cuenta lo rápido que suben, la carga del proc
 micrófono está en uso, si es de noche y si la batería se calienta al cargar.
 
 Sin instalar nada más, solo lee los sensores y propone una velocidad. Si instalas el componente con
-permisos y activas «Controlar ventilador», además la aplica.
+permisos y eliges un modo distinto de macOS, además la aplica.
 
 ## Modos
 
 | Modo | Qué hace |
 |---|---|
-| Inteligente | Se adapta al contexto: se anticipa a los picos y baja el ruido en llamadas y de noche. |
-| Silencio | Menos ruido: empieza a acelerar más tarde. |
-| Potencia | Más aire: empieza a acelerar antes. |
-| macOS | No interviene, solo observa. |
+| Auto | Se adapta al contexto: se anticipa a los picos y baja el ruido en llamadas y de noche. |
+| Silencio | Menos ruido: empieza a acelerar más tarde y también baja en llamadas y de noche. |
+| Potencia | Empieza a acelerar antes. |
+| macOS | No controla: manda macOS. |
+
+Arriba se ve el estado (Todo bien, Caliente, Muy caliente) y la temperatura; debajo, el punto caliente,
+las rpm, la carga, qué hace el ventilador y, en la ventana, la última hora.
 
 ## Requisitos
 
@@ -51,11 +54,11 @@ Tras cambiar `BrisaHelper` o `FanGuard`, hay que recompilar y volver a instalar.
 Brisa recuerda si el control estaba activado y lo recupera al abrirse. «Abrir al iniciar sesión»
 se activa desde la propia app.
 
-## Aprendizaje, historial y ajustes
+## Aprendizaje y ajustes
 
 - Brisa registra cómo se calienta y enfría el Mac. Con al menos una hora de datos variados, corrige la
-  curva del modo Inteligente, siempre dentro de un margen (−15 % / +25 %) y sin tocar las protecciones.
-- Las curvas, el modo en batería y los avisos se cambian en «Ajustes».
+  curva del modo Auto, siempre dentro de un margen (−15 % / +25 %) y sin tocar las protecciones.
+- Los avisos, el arranque al iniciar sesión y la curva del modo activo están en «Ajustes» (⌘,).
 - Datos en `~/Library/Application Support/Brisa`; no salen del Mac.
 - El icono se genera con `python3 Resources/icono.py`.
 

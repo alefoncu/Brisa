@@ -12,18 +12,6 @@ struct Minute: Codable, Identifiable {
     var id: Date { date }
 }
 
-enum BatteryRule: String, CaseIterable, Identifiable {
-    case same, quiet, power
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .same: "Igual que enchufado"
-        case .quiet: "Silencio"
-        case .power: "Potencia"
-        }
-    }
-}
-
 /// Ficheros propios en Application Support; todo se queda en el Mac.
 private enum Store {
     static let folder: URL = {
@@ -43,18 +31,14 @@ private enum Store {
 final class Monitor {
     private(set) var snapshot: Snapshot?
     private(set) var decision: Decision?
-    private(set) var history: [Double] = []
+    private(set) var heat = Heat.good
     private(set) var minutes: [Minute] = Store.load([Minute].self, "history.json") ?? []
     private(set) var model = Store.load(ThermalModel.self, "model.json") ?? ThermalModel()
     private(set) var processes: [ProcessUsage] = []
     private(set) var context = Context()
-    private(set) var onBattery = false
 
     var mode: Mode = Mode(rawValue: UserDefaults.standard.string(forKey: "mode") ?? "") ?? .smart {
         didSet { UserDefaults.standard.set(mode.rawValue, forKey: "mode"); apply() }
-    }
-    var batteryRule = BatteryRule(rawValue: UserDefaults.standard.string(forKey: "batteryRule") ?? "") ?? .same {
-        didSet { UserDefaults.standard.set(batteryRule.rawValue, forKey: "batteryRule"); apply() }
     }
     var usesLearning = UserDefaults.standard.object(forKey: "usesLearning") as? Bool ?? true {
         didSet { UserDefaults.standard.set(usesLearning, forKey: "usesLearning"); apply() }
@@ -72,9 +56,11 @@ final class Monitor {
     @ObservationIgnored var onSample: (() -> Void)?
     @ObservationIgnored private let reader = SensorReader()
     @ObservationIgnored private var controller = Controller()
+    @ObservationIgnored private var heatMeter = HeatMeter()
     @ObservationIgnored private var load = LoadMeter()
     @ObservationIgnored private var window = LearningWindow()
     @ObservationIgnored private var bucket: [Snapshot] = []
+    @ObservationIgnored private var bucketEnd = Date()
     @ObservationIgnored private var lastSample = 0.0
     @ObservationIgnored private var lastHotWarning = -1000.0
     @ObservationIgnored private var ticks = 0
@@ -92,16 +78,6 @@ final class Monitor {
     }
 
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-
-    /// El modo que de verdad se aplica: en batería, Inteligente puede cambiarse por otro.
-    var effectiveMode: Mode {
-        guard mode == .smart, onBattery else { return mode }
-        return switch batteryRule {
-        case .same: .smart
-        case .quiet: .quiet
-        case .power: .power
-        }
-    }
 
     func curve(for mode: Mode) -> Curve? { curves[mode] ?? mode.defaultCurve }
 
@@ -130,15 +106,13 @@ final class Monitor {
         snapshot = reader?.read()
         context = Context(cpuLoad: load.read(), inCall: SystemState.microphoneInUse(),
                           isNight: SystemState.isNight(), isCharging: SystemState.isCharging())
-        onBattery = SystemState.onBattery()
         if let s = snapshot {
-            // Tras un reposo, la gráfica empieza de cero.
-            if now - lastSample > 5 { history = []; bucket = [] }
-            history.append(s.cpuAverage)
-            if history.count > 60 { history.removeFirst(history.count - 60) }
+            if now - lastSample > 5 { saveMinute() }   // lo anterior al reposo también cuenta
+            let new = heatMeter.read(s, dt: now - lastSample)
+            if heat != new { heat = new }
             learn(s)
             record(s)
-            if s.cpuHottest >= Controller.emergencyOn, now - lastHotWarning > 600 {
+            if heat == .veryHot, now - lastHotWarning > 600 {
                 lastHotWarning = now
                 notify("Tu Mac está muy caliente", "Hay un punto a \(s.cpuHottest.degrees).")
             }
@@ -163,9 +137,15 @@ final class Monitor {
 
     private func record(_ s: Snapshot) {
         bucket.append(s)
-        guard bucket.count >= 60 else { return }
+        bucketEnd = Date()
+        if bucket.count >= 60 { saveMinute() }
+    }
+
+    /// Guarda lo acumulado aunque no llegue al minuto (reposo o cierre), para no dejar huecos.
+    func saveMinute() {
+        guard bucket.count >= 5 else { bucket = []; return }
         let n = Double(bucket.count)
-        minutes.append(Minute(date: Date(),
+        minutes.append(Minute(date: bucketEnd,
                               temp: bucket.reduce(0) { $0 + $1.cpuAverage } / n,
                               hottest: bucket.map(\.cpuHottest).max() ?? 0,
                               rpm: bucket.reduce(0) { $0 + ($1.fan?.rpm ?? 0) } / n))
@@ -181,17 +161,6 @@ final class Monitor {
         }
     }
 
-    func testNotification() {
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard await center.notificationSettings().authorizationStatus == .authorized else { return askToNotify() }
-            notify("Aviso de prueba", "Así te avisará Brisa.")
-            try? await Task.sleep(for: .seconds(1))
-            let delivered = await center.deliveredNotifications().contains { $0.request.identifier == "Aviso de prueba" }
-            notificationStatus = delivered ? "Aviso enviado." : "macOS no ha mostrado el aviso."
-        }
-    }
-
     private func notify(_ title: String, _ body: String) {
         guard notifies else { return }
         let content = UNMutableNotificationContent()
@@ -203,12 +172,31 @@ final class Monitor {
     private func tick() {
         controller.curves = curves
         controller.model = usesLearning ? model : nil
-        decision = controller.decide(snapshot, context: context, mode: effectiveMode, at: now)
+        decision = controller.decide(snapshot, context: context, mode: mode, at: now)
     }
 
     private func apply() {
         tick()
         control.send(decision)
+    }
+
+    /// Lo que marca el selector: «macOS» es lo mismo que no controlar.
+    var selected: Mode { control.enabled ? mode : .system }
+
+    /// Máximo del punto caliente en la última hora.
+    var lastHourPeak: Double? {
+        let since = Date().addingTimeInterval(-3600)
+        return minutes.filter { $0.date >= since }.map(\.hottest).max()
+    }
+
+    /// Elegir macOS suelta el ventilador; cualquier otro modo toma el mando.
+    func select(_ new: Mode) {
+        mode = new
+        if new == .system {
+            if control.enabled || control.problem != nil { setControl(false) }
+        } else if control.installed && !control.enabled {
+            setControl(true)
+        }
     }
 
     func setControl(_ on: Bool) {

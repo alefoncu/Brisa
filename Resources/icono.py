@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera Resources/Brisa.icon. Las aspas tienen la misma forma que el ventilador animado (Style.swift)."""
+"""Genera Resources/Brisa.icon. Las aspas tienen la misma forma que el ventilador animado (FanDial.swift)."""
 import json, math, pathlib
 OUT = pathlib.Path(__file__).parent / "Brisa.icon"
 def svg(body): return f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{body}</svg>'

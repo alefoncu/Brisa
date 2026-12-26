@@ -140,13 +140,13 @@ public struct Controller: Sendable {
             if abs(correction) > 0.05 { fraction = min(1, max(0, fraction + correction)); reason = .learned }
         }
 
-        // Contexto: solo en Inteligente y solo mientras no haga mucho calor.
-        if smart && s.cpuHottest < 85 {
+        // Contexto: en Inteligente y Silencio, y solo mientras no haga mucho calor.
+        if (smart || mode == .quiet) && s.cpuHottest < 85 {
             if context.inCall { fraction *= 0.6; reason = .call }
             else if context.isNight { fraction *= 0.75; reason = .night }
         }
-        if smart && context.isCharging && (s.battery ?? 0) > 38 {
-            fraction = max(fraction, 0.35)
+        if smart && context.isCharging && (s.battery ?? 0) > 38 && fraction < 0.35 {
+            fraction = 0.35
             reason = .hotBattery
         }
 

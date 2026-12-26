@@ -51,12 +51,6 @@ public enum SystemState {
         }
     }
 
-    public static func onBattery() -> Bool {
-        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let type = IOPSGetProvidingPowerSourceType(blob)?.takeUnretainedValue() else { return false }
-        return type as String == kIOPSBatteryPowerValue
-    }
-
     public static func isNight(_ date: Date = Date()) -> Bool {
         let hour = Calendar.current.component(.hour, from: date)
         return hour >= 23 || hour < 8
