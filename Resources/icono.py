@@ -1,25 +1,49 @@
-import json, pathlib, math
-root = pathlib.Path("Resources/Brisa.icon"); a = root / "Assets"
+#!/usr/bin/env python3
+"""Genera Resources/Brisa.icon. Las aspas tienen la misma forma que el ventilador animado (Style.swift)."""
+import json, math, pathlib
+OUT = pathlib.Path(__file__).parent / "Brisa.icon"
 def svg(body): return f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{body}</svg>'
-blade = "M0-9C4-24 16-40 30-38 34-28 22-14 8-5z"
-blades = "".join(f'<path d="{blade}" transform="rotate({i*360/7:.3f})"/>' for i in range(7))
-(a/"blades.svg").write_text(svg(f'<g transform="translate(512 512) scale(6.4)" fill="#000">{blades}</g>'))
-(a/"hub.svg").write_text(svg('<circle cx="512" cy="512" r="66" fill="#000"/>'))
-R = 374
-def pt(deg): t = math.radians(deg-90); return f"{512+R*math.cos(t):.1f} {512+R*math.sin(t):.1f}"
-(a/"arc.svg").write_text(svg(f'<path d="M{pt(0)}A{R} {R} 0 1 1 {pt(250)}" fill="none" stroke="#000" stroke-width="46" stroke-linecap="round"/>'))
-(a/"track.svg").write_text(svg(f'<circle cx="512" cy="512" r="{R}" fill="none" stroke="#000" stroke-width="46"/>'))
+def P(r, a): return f"{512+r*math.sin(a):.1f} {512-r*math.cos(a):.1f}"
+def blade(a0, r0, R, sweep, w0, w1, p=1.6):
+    """Aspa barrida: borde de ataque curvo, punta redondeada, ángulos en grados."""
+    n = 40
+    lead = lambda t: math.radians(a0 + sweep * t**p)
+    wid = lambda t: math.radians(w0 + (w1 - w0) * math.sin(t*math.pi/2))
+    rad = lambda t: r0 + (R - r0) * t
+    front = [P(rad(i/n), lead(i/n) + wid(i/n) * (1 - max(0, i/n - .82)/.18 * .12)) for i in range(n+1)]
+    back = [P(rad(i/n), lead(i/n)) for i in range(n, -1, -1)]
+    tip = [P(R + 14*math.sin(math.pi*i/12), lead(1) + wid(1)*.88*(1 - i/12)) for i in range(1, 12)]
+    return "M" + " L".join(front + tip + back) + "Z"
+def path(d): return f'<path d="{d}" stroke="#000" stroke-width="10" stroke-linejoin="round"/>'
+def arc(R, a, b, w):
+    big = 1 if b - a > 180 else 0
+    return f'<path d="M{P(R, math.radians(a))}A{R} {R} 0 {big} 1 {P(R, math.radians(b))}" fill="none" stroke="#000" stroke-width="{w}" stroke-linecap="round"/>'
+def circle(r, extra=""): return f'<circle cx="512" cy="512" r="{r}" {extra}/>'
 def rgb(h, al=1): return "srgb:" + ",".join(f"{int(h[i:i+2],16)/255:.5f}" for i in (0,2,4)) + f",{al:.5f}"
-def spec(light, dark): return [{"value": {"solid": light}}, {"appearance": "dark", "value": {"solid": dark}}]
-def layer(n, light, dark, glass): return {"image-name": n+".svg", "name": n, "glass": glass, "fill-specializations": spec(light, dark)}
-def grad(top, bottom): return {"linear-gradient": [rgb(top), rgb(bottom)], "orientation": {"start": {"x":0.5,"y":0}, "stop": {"x":0.5,"y":1}}}
-doc = {
-  "fill-specializations": [{"value": grad("F4FAFF","A9D4F7")}, {"appearance": "dark", "value": grad("1B2D55","090F20")}],
-  "groups": [
-    {"layers": [layer("hub", rgb("FFFFFF"), rgb("EAFBFF"), True)], "shadow": {"kind":"neutral","opacity":0.5}, "specular": True},
-    {"layers": [layer("blades", rgb("1F6FD1"), rgb("7FDcFF"), True)], "shadow": {"kind":"neutral","opacity":0.45}, "specular": True, "translucency": {"enabled": True, "value": 0.35}},
-    {"layers": [layer("arc", rgb("0A93B8"), rgb("5FE3FF"), True), layer("track", rgb("1F4E8C",0.16), rgb("FFFFFF",0.13), False)], "shadow": {"kind":"neutral","opacity":0.3}, "specular": True},
-  ],
-  "supported-platforms": {"squares": ["macOS"]},
-}
-(root/"icon.json").write_text(json.dumps(doc, indent=2))
+def grad(a, b, al=1): return {"linear-gradient": [rgb(a, al), rgb(b, al)], "orientation": {"start": {"x":.3,"y":0}, "stop": {"x":.7,"y":1}}}
+def solid(h, al=1): return {"solid": rgb(h, al)}
+def layer(n, light, dark, glass=True): return {"image-name": n+".svg", "name": n, "glass": glass, "fill-specializations": [{"value": light}, {"appearance":"dark","value": dark}]}
+def group(layers, shadow=.5, trans=None, blur=None):
+    g = {"layers": layers, "shadow": {"kind":"neutral","opacity":shadow}, "specular": True}
+    if trans is not None: g["translucency"] = {"enabled": True, "value": trans}
+    if blur is not None: g["blur-material"] = blur
+    return g
+def write(shapes, groups, bg_light, bg_dark):
+    (OUT/"Assets").mkdir(parents=True, exist_ok=True)
+    for old in (OUT/"Assets").glob("*.svg"): old.unlink()
+    for n, body in shapes.items(): (OUT/"Assets"/f"{n}.svg").write_text(svg(body))
+    (OUT/"icon.json").write_text(json.dumps({"fill-specializations": [{"value": bg_light}, {"appearance":"dark","value": bg_dark}], "groups": groups, "supported-platforms": {"squares": ["macOS"]}}, indent=2))
+
+# Turbina con arco de velocidad y su indicador.
+end = 250
+write({
+  "blades": "".join(path(blade(i*360/7, 66, 290, 56, 31, 45)) for i in range(7)),
+  "hub": circle(84),
+  "arc": arc(376, 0, end, 52), "track": arc(376, end+16, 344, 20),
+  "knob": f'<circle cx="{P(376, math.radians(end)).split()[0]}" cy="{P(376, math.radians(end)).split()[1]}" r="42"/>'},
+ [group([layer("knob", solid("FFFFFF"), solid("FFFFFF"))], .7),
+  group([layer("hub", solid("FFFFFF"), solid("F2FCFF"))], .6),
+  group([layer("blades", grad("2BC0EC","1553D2"), grad("A6F3FF","1C9BE0"))], .55, .3),
+  group([layer("arc", grad("35D0EE","2167D8"), grad("7FF0FF","2F8FF0")), layer("track", solid("1F4E8C",.2), solid("FFFFFF",.18), False)], .35)],
+ grad("FFFFFF","C3E1FA"), grad("17294D","050914"))
+

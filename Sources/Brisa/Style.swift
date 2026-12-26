@@ -116,22 +116,43 @@ private final class BladesView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let blade = CGMutablePath()
-        blade.move(to: CGPoint(x: 0, y: -9))
-        blade.addCurve(to: CGPoint(x: 30, y: -38), control1: CGPoint(x: 4, y: -24), control2: CGPoint(x: 16, y: -40))
-        blade.addCurve(to: CGPoint(x: 8, y: -5), control1: CGPoint(x: 34, y: -28), control2: CGPoint(x: 22, y: -14))
-        blade.closeSubpath()
+        let blade = Self.blade()
         let all = CGMutablePath()
         for i in 0..<7 { all.addPath(blade, transform: CGAffineTransform(rotationAngle: Double(i) * 2 * .pi / 7)) }
         blades.path = all
         blades.lineWidth = 0.5
-        hub.path = CGPath(ellipseIn: CGRect(x: -11, y: -11, width: 22, height: 22), transform: nil)
+        hub.path = CGPath(ellipseIn: CGRect(x: -12.5, y: -12.5, width: 25, height: 25), transform: nil)
         rotor.addSublayer(blades)
         rotor.addSublayer(hub)
         layer?.addSublayer(rotor)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// La misma aspa barrida que en el icono (Resources/icono.py), en un espacio de 100×100.
+    private static func blade() -> CGPath {
+        let scale = 46.0 / 304
+        func point(_ radius: Double, _ degrees: Double) -> CGPoint {
+            CGPoint(x: radius * scale * sin(degrees * .pi / 180), y: radius * scale * cos(degrees * .pi / 180))
+        }
+        let inner = 66.0, outer = 290.0, n = 40
+        let back = (0...n).map { i -> (Double, Double) in
+            let t = Double(i) / Double(n)
+            return (inner + (outer - inner) * t, 56 * pow(t, 1.6))
+        }
+        let front = back.enumerated().map { i, p -> CGPoint in
+            let t = Double(i) / Double(n)
+            let width = 31 + 14 * sin(t * .pi / 2)
+            return point(p.0, p.1 + width * (1 - max(0, t - 0.82) / 0.18 * 0.12))
+        }
+        let tip = (1..<12).map { i in
+            point(outer + 14 * sin(.pi * Double(i) / 12), 56 + 45 * 0.88 * (1 - Double(i) / 12))
+        }
+        let path = CGMutablePath()
+        path.addLines(between: front + tip + back.reversed().map { point($0.0, $0.1) })
+        path.closeSubpath()
+        return path
+    }
 
     override func layout() {
         super.layout()
@@ -161,7 +182,7 @@ private final class BladesView: NSView {
         guard rpm > 0 else { return }
         let animation = CABasicAnimation(keyPath: "transform.rotation.z")
         animation.fromValue = angle
-        animation.toValue = angle - 2 * .pi
+        animation.toValue = angle + 2 * .pi
         animation.duration = 360 / (rpm / 4000 * 220)
         animation.repeatCount = .infinity
         animation.isRemovedOnCompletion = false
