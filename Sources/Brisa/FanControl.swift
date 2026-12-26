@@ -70,6 +70,10 @@ final class FanControl {
         let path = script.path(percentEncoded: false).replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let source = "do shell script \"/bin/sh \" & quoted form of \"\(path)\" with administrator privileges"
+        // Se suelta antes sin dar aviso de fallo, y se recupera al terminar.
+        enabled = false
+        stop("Instalando…")
+        defer { pending = wanted }
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
         if let error {

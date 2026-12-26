@@ -62,9 +62,10 @@ final class Monitor {
     var notifies = UserDefaults.standard.bool(forKey: "notifies") {
         didSet {
             UserDefaults.standard.set(notifies, forKey: "notifies")
-            if notifies { UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+            if notifies { askToNotify() }
         }
     }
+    private(set) var notificationStatus = ""
     private(set) var curves: [Mode: Curve] = Monitor.loadCurves()
 
     let control = FanControl()
@@ -80,6 +81,7 @@ final class Monitor {
     @ObservationIgnored private var timer: Task<Void, Never>?
 
     init() {
+        UNUserNotificationCenter.current().delegate = NotificationBanner.shared
         control.onUnexpectedStop = { [weak self] message in self?.notify("Brisa ha soltado el ventilador", message) }
         timer = Task { [weak self] in
             while !Task.isCancelled {
@@ -170,6 +172,24 @@ final class Monitor {
         bucket = []
         minutes.removeAll { $0.date < Date().addingTimeInterval(-86_400) }
         Store.save(minutes, "history.json")
+    }
+
+    private func askToNotify() {
+        Task {
+            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            notificationStatus = allowed ? "" : "macOS no deja avisar: actívalo en Ajustes del Sistema › Notificaciones › Brisa."
+        }
+    }
+
+    func testNotification() {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard await center.notificationSettings().authorizationStatus == .authorized else { return askToNotify() }
+            notify("Aviso de prueba", "Así te avisará Brisa.")
+            try? await Task.sleep(for: .seconds(1))
+            let delivered = await center.deliveredNotifications().contains { $0.request.identifier == "Aviso de prueba" }
+            notificationStatus = delivered ? "Aviso enviado." : "macOS no ha mostrado el aviso."
+        }
     }
 
     private func notify(_ title: String, _ body: String) {

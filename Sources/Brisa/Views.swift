@@ -260,16 +260,17 @@ struct BrainView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Label("Aprende tu Mac", systemImage: "brain").font(.headline)
             if model.coefficients != nil {
-                Text("Ya sé cuánto enfría tu ventilador y lo uso en modo Inteligente.")
+                Text("Ya tengo una estimación de cómo se enfría tu Mac y la uso, con margen limitado, en modo Inteligente.")
                 if let fan = model.fanNeeded(toHold: 72, load: 0.5) {
                     Text("Ejemplo: con el procesador al 50 %, mantener 72° pide el ventilador al \(Int((fan * 100).rounded())) %.")
                         .foregroundStyle(.secondary)
                 }
             } else if model.progress < 1 {
                 Text("Recogiendo datos de tu uso normal. Se quedan en este Mac.")
+                Text("Hacen falta una hora de uso y unos diez minutos de trabajo intenso.").foregroundStyle(.secondary)
                 ProgressView(value: model.progress) { Text("\(Int(model.progress * 100)) %").font(.caption) }
             } else {
-                Text("Tengo datos, pero aún no bastan para sacar conclusiones fiables: necesito ver el ventilador a velocidades más distintas.")
+                Text("Tengo datos, pero aún no explican bien cómo se calienta tu Mac, así que no los uso.")
             }
         }
         .padding(20).card()
@@ -429,6 +430,12 @@ struct SettingsView: View {
                 }
                 Toggle("Usar lo aprendido en modo Inteligente", isOn: $monitor.usesLearning)
                 Toggle("Avisarme si hay 95° o Brisa suelta el control", isOn: $monitor.notifies)
+                if monitor.notifies {
+                    HStack {
+                        Button("Probar aviso") { monitor.testNotification() }
+                        Text(monitor.notificationStatus).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 HStack {
                     Button("Olvidar lo aprendido") { monitor.forgetLearning() }
                     Button(monitor.control.installed ? "Reinstalar componente" : "Instalar componente") {

@@ -134,7 +134,9 @@ public struct Controller: Sendable {
         if smart, reason != .anticipating,
            let needed = model?.fanNeeded(toHold: (curve.start + curve.full) / 2, load: context.cpuLoad),
            temp > curve.start {
-            let correction = min(0.25, max(-0.15, needed - fraction))
+            // Por encima de la temperatura objetivo lo aprendido solo puede pedir más aire, nunca menos.
+            let lowest = temp < (curve.start + curve.full) / 2 ? -0.15 : 0
+            let correction = min(0.25, max(lowest, needed - fraction))
             if abs(correction) > 0.05 { fraction = min(1, max(0, fraction + correction)); reason = .learned }
         }
 

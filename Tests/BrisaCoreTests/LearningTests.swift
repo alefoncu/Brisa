@@ -55,3 +55,27 @@ private func trained(cooling: Double = 1.2, samples: Int = 600) -> ThermalModel 
     for t in 63...75 { window.add(time: Double(t), temp: 60, load: 0.5, fan: 0.5, into: &model) }
     #expect(model.samples == 1)
 }
+
+@Test func sinTrabajoIntensoOConRuidoNoOpina() {
+    var light = ThermalModel(), noisy = ThermalModel()
+    for i in 0..<600 {
+        let fan = Double(i % 7) / 6, temp = 45 + Double(i % 13) * 3, t = (temp - 30) / 100
+        let load = Double(i % 11) / 25                      // nunca pasa de 0,4
+        light.learn(temp: temp, slope: 0.05 + 0.8 * load - 0.3 * t - 1.2 * fan * t, load: load, fan: fan)
+        let heavy = Double(i % 11) / 10
+        let noise = i % 2 == 0 ? 1.5 : -1.5
+        noisy.learn(temp: temp, slope: 0.05 + 0.8 * heavy - 0.3 * t - 1.2 * fan * t + noise, load: heavy, fan: fan)
+    }
+    #expect(light.coefficients == nil)
+    #expect(noisy.coefficients == nil)
+}
+
+@Test func porEncimaDelObjetivoNuncaBajaElVentilador() {
+    var plain = Controller(), learned = Controller()
+    learned.model = trained()
+    let fan = FanReading(rpm: 3000, minRPM: 1199, maxRPM: 7199)
+    let hot = Snapshot(cpuAverage: 80, cpuHottest: 85, fan: fan)
+    let a = plain.decide(hot, context: Context(), mode: .smart, at: 0)
+    let b = learned.decide(hot, context: Context(), mode: .smart, at: 0)
+    #expect(a.command == b.command)
+}

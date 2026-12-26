@@ -6,10 +6,14 @@ import Foundation
 public struct ThermalModel: Codable, Sendable, Equatable {
     public static let ambient = 30.0
     public static let samplesNeeded = 360      // una hora en ventanas de 10 s
+    public static let heavyNeeded = 60         // y de ella, diez minutos de trabajo intenso
+    public static let minimumFit = 0.3         // parte de los cambios de temperatura que debe explicar
     static let forgetting = 0.9995             // lo antiguo pesa cada vez menos (polvo, verano…)
 
     var xx = [[Double]](repeating: [0, 0, 0, 0], count: 4)
     var xy = [Double](repeating: 0, count: 4)
+    var yy = 0.0
+    public private(set) var heavy = 0
     public private(set) var samples = 0
     public private(set) var minFan = 1.0
     public private(set) var maxFan = 0.0
@@ -24,17 +28,21 @@ public struct ThermalModel: Codable, Sendable, Equatable {
             for j in 0..<4 { xx[i][j] = xx[i][j] * Self.forgetting + x[i] * x[j] }
             xy[i] = xy[i] * Self.forgetting + x[i] * slope
         }
+        yy = yy * Self.forgetting + slope * slope
         samples += 1
+        if load > 0.5 { heavy += 1 }
         minFan = min(minFan, fan)
         maxFan = max(maxFan, fan)
     }
 
-    public var progress: Double { min(1, Double(samples) / Double(Self.samplesNeeded)) }
+    public var progress: Double {
+        min(1, Double(samples) / Double(Self.samplesNeeded), Double(heavy) / Double(Self.heavyNeeded))
+    }
 
     /// Coeficientes, solo si hay datos suficientes y dicen algo físicamente posible:
     /// más carga calienta y más ventilador enfría.
     public var coefficients: [Double]? {
-        guard samples >= Self.samplesNeeded, maxFan - minFan >= 0.3 else { return nil }
+        guard progress >= 1, maxFan - minFan >= 0.3 else { return nil }
         var a = xx, b = xy
         for i in 0..<4 { a[i][i] += 1e-6 }
         for col in 0..<4 {
@@ -48,7 +56,11 @@ public struct ThermalModel: Codable, Sendable, Equatable {
             }
         }
         let k = (0..<4).map { b[$0] / a[$0][$0] }
-        return k[1] > 0 && k[3] < -0.05 ? k : nil
+        guard k[1] > 0, k[3] < -0.05 else { return nil }
+        // R²: si el ajuste apenas explica lo que pasó, no se usa.
+        let residual = yy - (0..<4).reduce(0) { $0 + k[$1] * xy[$1] }
+        let total = yy - xy[0] * xy[0] / xx[0][0]
+        return total > 0 && 1 - residual / total >= Self.minimumFit ? k : nil
     }
 
     /// Fracción de ventilador que mantendría `target` grados con esta carga.
