@@ -54,6 +54,24 @@ Tras cambiar `BrisaHelper` o `FanGuard`, hay que recompilar y volver a instalar.
 Brisa recuerda si el control estaba activado y lo recupera al abrirse. «Abrir al iniciar sesión»
 se activa desde la propia app.
 
+## Cómo se adapta
+
+Cada segundo busca el menor aire que basta para la situación, partiendo de la curva del modo:
+
+| Situación | Qué hace (Auto y Silencio) |
+|---|---|
+| En calma un minuto | Suelta el ventilador: macOS puede pararlo |
+| Trabajo exigente y macOS avisando de calor | Auto pone al menos el 65 % para que no llegue a frenar |
+| Batería por encima del 50 % | Tolera 2° más; tope 85 % |
+| Batería entre 20 y 50 % | Tolera 5° más; tope 70 % |
+| Batería por debajo del 20 % o bajo consumo | Tolera 8° más; tope 55 % |
+
+Mira la carga del procesador **y de la gráfica**. Además sube si la temperatura sube, añade aire si el
+calor no se va, baja el ruido en llamadas y de noche, y espera 10 s antes de frenar.
+
+Los topes de batería dejan de valer si un punto del chip se acerca a 95° o macOS empieza a frenar.
+Potencia no ahorra ni suelta.
+
 ## Aprendizaje y ajustes
 
 - Brisa registra cómo se calienta y enfría el Mac. Con al menos una hora de datos variados, corrige la
@@ -67,7 +85,7 @@ se activa desde la propia app.
 Viven en el componente (`Sources/BrisaCore/FanGuard.swift`), así que valen aunque la app falle:
 
 - Sin órdenes durante 5 s (app cerrada, colgada o Mac en reposo): vuelve a macOS.
-- A 95 °C manda el máximo, pida lo que pida la app, hasta bajar de 88 °C.
+- Con un punto (procesador o gráfica) a 100 °C, o a 95 °C durante 3 s, manda el máximo, pida lo que pida la app, hasta bajar de 88 °C.
 - Si al activarse otro programa ya controla el ventilador, no lo toca. Si se abre Macs Fan Control, suelta.
 - Ya con el mando, corrige los cambios de macOS 20 veces por segundo para que el motor no se pare.
 - Al pararse, o al arrancar tras un cierre brusco, devuelve el mando.

@@ -69,7 +69,7 @@ private func controlling(_ mac: FakeMac, rpm: Double = 3000) -> FanGuard<FakeMac
 @Test func calorExtremoMandaSobreLaApp() {
     let mac = FakeMac()
     var g = controlling(mac)
-    mac.temp = 97
+    mac.temp = 101
     g.tick(now: 1)
     #expect(mac.rpmTarget == 7199)
     #expect(g.request(rpm: 1200, now: 2) == .ok)

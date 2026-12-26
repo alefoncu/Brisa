@@ -16,7 +16,7 @@ final class MacFan: FanHardware {
         guard let low = value("F0Mn"), let high = value("F0Mx") else { return nil }
         return (low, high)
     }
-    func hottest() -> Double? { sensors?.read()?.cpuHottest }
+    func hottest() -> Double? { sensors?.read()?.hottest }
     func target() -> Double? { value("F0Tg") }
     func isForced() -> Bool? { value("F0Md").map { $0 == 1 } }
     func force(rpm: Double) -> Bool { smc_fan_force(Float(rpm)) }

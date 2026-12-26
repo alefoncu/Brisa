@@ -30,11 +30,11 @@ public struct FanGuard<Hardware: FanHardware> {
         var requested: Double
         var written: Double
         var heartbeat: Double
-        var emergency: Bool
     }
 
     public let hardware: Hardware
     private var forced: Forced?
+    private var emergency = Emergency()
     public var isControlling: Bool { forced != nil }
 
     public init(hardware: Hardware) { self.hardware = hardware }
@@ -57,11 +57,10 @@ public struct FanGuard<Hardware: FanHardware> {
         }
 
         let wanted = min(limits.max, max(limits.min, rpm))
-        let emergency = isEmergency(hot, was: forced?.emergency ?? false)
-        let value = emergency ? limits.max : wanted
+        let value = emergency.update(hot, at: now) ? limits.max : wanted
         hardware.forcedMarker = true
         guard hardware.force(rpm: value) else { release(); return .writeFailed }
-        forced = Forced(requested: wanted, written: value, heartbeat: now, emergency: emergency)
+        forced = Forced(requested: wanted, written: value, heartbeat: now)
         return .ok
     }
 
@@ -77,8 +76,7 @@ public struct FanGuard<Hardware: FanHardware> {
         if !reassert(now: now) { return }
 
         // reassert puede haber reescrito la velocidad; el estado no cambia.
-        state.emergency = isEmergency(hot, was: state.emergency)
-        let value = state.emergency ? limits.max : state.requested
+        let value = emergency.update(hot, at: now) ? limits.max : state.requested
         if value != state.written {
             guard hardware.force(rpm: value) else { release(); return }
             state.written = value
@@ -103,11 +101,8 @@ public struct FanGuard<Hardware: FanHardware> {
 
     public mutating func release() {
         forced = nil
+        emergency = Emergency()
         // La marca solo se borra si macOS recuperó de verdad el mando.
         if hardware.release() { hardware.forcedMarker = false }
-    }
-
-    private func isEmergency(_ hot: Double, was: Bool) -> Bool {
-        hot >= Controller.emergencyOn || (was && hot >= Controller.emergencyOff)
     }
 }

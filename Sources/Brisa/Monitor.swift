@@ -104,8 +104,12 @@ final class Monitor {
 
     private func sample() {
         snapshot = reader?.read()
+        let battery = SystemState.battery()
         context = Context(cpuLoad: load.read(), inCall: SystemState.microphoneInUse(),
-                          isNight: SystemState.isNight(), isCharging: SystemState.isCharging())
+                          isNight: SystemState.isNight(), isCharging: SystemState.isCharging(),
+                          lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                          pressure: ProcessInfo.processInfo.thermalState,
+                          gpuLoad: SystemState.gpuLoad(), onBattery: battery.onBattery, batteryLevel: battery.level)
         if let s = snapshot {
             if now - lastSample > 5 { saveMinute() }   // lo anterior al reposo también cuenta
             let new = heatMeter.read(s, dt: now - lastSample)
@@ -114,7 +118,7 @@ final class Monitor {
             record(s)
             if heat == .veryHot, now - lastHotWarning > 600 {
                 lastHotWarning = now
-                notify("Tu Mac está muy caliente", "Hay un punto a \(s.cpuHottest.degrees).")
+                notify("Tu Mac está muy caliente", "Hay un punto a \(s.hottest.degrees).")
             }
         }
         lastSample = now
@@ -131,7 +135,7 @@ final class Monitor {
         guard let fan = s.fan, fan.maxRPM > fan.minRPM else { return }
         let fraction = fan.rpm < 100 ? 0 : min(1, max(0, (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM)))
         let before = model.samples
-        window.add(time: now, temp: s.cpuAverage, load: context.cpuLoad, fan: fraction, into: &model)
+        window.add(time: now, temp: s.cpuAverage, load: context.demand, fan: fraction, into: &model)
         if model.samples != before, model.samples % 6 == 0 { Store.save(model, "model.json") }
     }
 
@@ -143,11 +147,12 @@ final class Monitor {
 
     /// Guarda lo acumulado aunque no llegue al minuto (reposo o cierre), para no dejar huecos.
     func saveMinute() {
+        if model.samples > 0 { Store.save(model, "model.json") }
         guard bucket.count >= 5 else { bucket = []; return }
         let n = Double(bucket.count)
         minutes.append(Minute(date: bucketEnd,
                               temp: bucket.reduce(0) { $0 + $1.cpuAverage } / n,
-                              hottest: bucket.map(\.cpuHottest).max() ?? 0,
+                              hottest: bucket.map(\.hottest).max() ?? 0,
                               rpm: bucket.reduce(0) { $0 + ($1.fan?.rpm ?? 0) } / n))
         bucket = []
         minutes.removeAll { $0.date < Date().addingTimeInterval(-86_400) }

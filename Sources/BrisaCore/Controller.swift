@@ -32,13 +32,26 @@ public struct Context: Sendable, Equatable {
     public var inCall: Bool         // micrófono en uso
     public var isNight: Bool
     public var isCharging: Bool
-    public init(cpuLoad: Double = 0, inCall: Bool = false, isNight: Bool = false, isCharging: Bool = false) {
+    public var lowPower: Bool       // modo de bajo consumo de macOS
+    public var gpuLoad: Double      // 0...1
+    public var onBattery: Bool
+    public var batteryLevel: Double // 0...1
+    public var pressure: ProcessInfo.ThermalState   // cuánto está frenando macOS por calor
+    public init(cpuLoad: Double = 0, inCall: Bool = false, isNight: Bool = false, isCharging: Bool = false,
+                lowPower: Bool = false, pressure: ProcessInfo.ThermalState = .nominal,
+                gpuLoad: Double = 0, onBattery: Bool = false, batteryLevel: Double = 1) {
         self.cpuLoad = cpuLoad; self.inCall = inCall; self.isNight = isNight; self.isCharging = isCharging
+        self.lowPower = lowPower; self.pressure = pressure
+        self.gpuLoad = gpuLoad; self.onBattery = onBattery; self.batteryLevel = batteryLevel
     }
+    /// Cuánto trabajo hay: manda lo que más apriete, procesador o gráfica.
+    public var demand: Double { max(cpuLoad, gpuLoad) }
+    public var saving: Saving { Saving(onBattery: onBattery, level: batteryLevel, lowPower: lowPower) }
 }
 
 public enum Reason: Sendable, Equatable {
-    case systemMode, noData, emergency, anticipating, heavyLoad, call, night, hotBattery, comfortable, warm, learned
+    case systemMode, noData, emergency, anticipating, heavyLoad, call, night, hotBattery, comfortable, warm, learned,
+         hotSpot, sustained, throttling, saving, performance, idle
 }
 
 public enum Command: Sendable, Equatable {
@@ -64,12 +77,27 @@ public struct Controller: Sendable {
     static let horizon = 12.0          // segundos que se anticipa
     static let window = 10.0           // ventana para la pendiente
     static let maxGap = 5.0            // un hueco mayor (reposo) descarta el historial
+    static let fastSmoothing = 4.0     // suavizado del punto caliente y de la carga
+    static let lowerDelay = 10.0       // la demanda debe seguir baja este tiempo antes de frenar
+    static let heatGain = 0.0004       // aire extra por cada grado y segundo sobre el objetivo
+    static let heatDecay = 0.002       // y lo que se retira por segundo cuando ya ha enfriado
+    static let demandSmoothing = 30.0  // trabajo sostenido, no un momento
+    static let idleDelay = 60.0        // calma necesaria antes de dejar que el ventilador pare
 
     private var history: [(time: Double, temp: Double)] = []
     private var lastRPM: Double?
     private var smoothed: Double?
     private var lastTime: Double?
-    public private(set) var inEmergency = false
+    private var smoothedHot: Double?
+    private var smoothedLoad: Double?
+    private var extra = 0.0            // aire añadido porque el calor no baja
+    private var lowerSince: Double?
+    private var lastSetup: (mode: Mode, curve: Curve)?
+    private var sustainedDemand = 0.0
+    private var calmSince: Double?
+    private var resting = false
+    private var emergency = Emergency()
+    public var inEmergency: Bool { emergency.active }
 
     /// Curvas cambiadas por el usuario.
     public var curves: [Mode: Curve] = [:]
@@ -80,79 +108,168 @@ public struct Controller: Sendable {
 
     public func curve(for mode: Mode) -> Curve? { curves[mode] ?? mode.defaultCurve }
 
+    /// Olvida lo observado: tras un reposo o sin datos, lo anterior no vale.
+    private mutating func forget() {
+        history = []; lastRPM = nil; smoothed = nil; smoothedHot = nil; smoothedLoad = nil
+        extra = 0; lowerSince = nil; sustainedDemand = 0; calmSince = nil; resting = false
+    }
+
     public mutating func decide(_ snapshot: Snapshot?, context: Context, mode: Mode, at time: Double) -> Decision {
         // Sin datos fiables se suelta el control y se olvida el estado.
         guard let s = snapshot, let fan = s.fan, fan.maxRPM > fan.minRPM,
               s.cpuAverage.isFinite, s.cpuHottest.isFinite, s.cpuHottest > 0 else {
-            history = []; lastRPM = nil; smoothed = nil; lastTime = nil; inEmergency = false
+            forget(); lastTime = nil; emergency = Emergency()
             return Decision(command: .release, reason: .noData, slope: 0)
         }
 
         var dt = 1.0
         if let last = lastTime {
-            if time - last > Self.maxGap || time < last { history = []; lastRPM = nil; smoothed = nil }
+            if time - last > Self.maxGap || time < last { forget() }
             else { dt = time - last }
         }
         lastTime = time
         // La media salta varios grados de un segundo a otro; sin filtrar, el ventilador la persigue.
         let temp = smoothed.map { $0 + (s.cpuAverage - $0) * dt / (Self.smoothing + dt) } ?? s.cpuAverage
         smoothed = temp
+        let k = dt / (Self.fastSmoothing + dt)
+        let hot = smoothedHot.map { $0 + (s.hottest - $0) * k } ?? s.hottest
+        smoothedHot = hot
+        // Un pico de un segundo no es trabajo: la carga se mira suavizada.
+        let load = smoothedLoad.map { $0 + (context.demand - $0) * k } ?? context.demand
+        smoothedLoad = load
+        sustainedDemand += (context.demand - sustainedDemand) * dt / (Self.demandSmoothing + dt)
         history.append((time, s.cpuAverage))
         history.removeAll { time - $0.time > Self.window }
         let slope = Self.slope(history)
 
         guard let curve = curve(for: mode) else {
-            lastRPM = nil
-            inEmergency = false
+            lastRPM = nil; extra = 0; lowerSince = nil; calmSince = nil; resting = false
+            emergency = Emergency()
             return Decision(command: .release, reason: .systemMode, slope: slope)
         }
 
         // Emergencia con histéresis: sin suavizado y por encima de cualquier contexto.
-        if s.cpuHottest >= Self.emergencyOn { inEmergency = true }
-        else if s.cpuHottest < Self.emergencyOff { inEmergency = false }
-        if inEmergency {
+        if emergency.update(s.hottest, at: time) {
             lastRPM = fan.maxRPM
+            lowerSince = nil; calmSince = nil; resting = false
             return Decision(command: .target(rpm: fan.maxRPM), reason: .emergency, slope: slope)
         }
 
+        // Al cambiar de modo o de curva se empieza de cero: la respuesta debe notarse ya.
+        if let setup = lastSetup, setup != (mode, curve) { extra = 0; lowerSince = nil; calmSince = nil; resting = false }
+        lastSetup = (mode, curve)
+
         let smart = mode == .smart
+        // El punto óptimo se mueve con la situación: con batería se tolera más calor para gastar
+        // menos. Enfriar de más no da rendimiento: eso solo se hace cuando macOS avisa (más abajo).
+        // Potencia no ahorra: es lo que se ha pedido.
+        let saving = mode == .power ? Saving.none : context.saving
+        let demanding = smart && saving <= .light && sustainedDemand > 0.55
+        let start = curve.start + saving.shift, full = min(Curve.maxFull, curve.full + saving.shift)
+        let target = (start + full) / 2
+        let hotBattery = smart && context.isCharging && (s.battery ?? 0) > 38
+
+        // En calma, Brisa suelta: macOS puede parar el ventilador, que es lo que menos gasta y suena.
+        if mode != .power {
+            let busy = context.pressure != .nominal || hotBattery
+            if busy || temp > start + 2 || hot > 80 || load > 0.5 {
+                calmSince = nil; resting = false
+            } else if temp < start - 3 && hot < 72 && load < 0.35 && sustainedDemand < 0.25 {
+                let since = calmSince ?? time
+                calmSince = since
+                if time - since >= Self.idleDelay { resting = true }
+            } else {
+                calmSince = nil
+            }
+        }
+        if resting {
+            lastRPM = nil; extra = 0; lowerSince = nil
+            return Decision(command: .release, reason: .idle, slope: slope)
+        }
+
         var effective = temp
-        var reason: Reason = temp < curve.start + 8 ? .comfortable : .warm
+        var reason: Reason = temp < start + 8 ? .comfortable : .warm
 
         let rise = max(0, slope) * Self.horizon
         effective += min(rise, 10)
         if rise > 2 { reason = .anticipating }
-        if smart && context.cpuLoad > 0.6 {
-            effective += (context.cpuLoad - 0.6) * 12
+        if smart && load > 0.6 && saving < .medium {
+            effective += (load - 0.6) * 12
             reason = .heavyLoad
         }
 
-        var fraction = min(1, max(0, (effective - curve.start) / (curve.full - curve.start)))
+        var fraction = min(1, max(0, (effective - start) / max(10, full - start)))
 
         // Aprendido: si este Mac necesita más o menos aire que la curva para no pasar de la
         // temperatura objetivo, se corrige. Acotado, para que un mal ajuste no haga daño.
         if smart, reason != .anticipating,
-           let needed = model?.fanNeeded(toHold: (curve.start + curve.full) / 2, load: context.cpuLoad),
-           temp > curve.start {
+           let needed = model?.fanNeeded(toHold: target, load: load),
+           temp > start {
             // Por encima de la temperatura objetivo lo aprendido solo puede pedir más aire, nunca menos.
-            let lowest = temp < (curve.start + curve.full) / 2 ? -0.15 : 0
+            let lowest = temp < target ? (saving > .none ? -0.25 : -0.15) : 0
             let correction = min(0.25, max(lowest, needed - fraction))
             if abs(correction) > 0.05 { fraction = min(1, max(0, fraction + correction)); reason = .learned }
         }
 
-        // Contexto: en Inteligente y Silencio, y solo mientras no haga mucho calor.
-        if (smart || mode == .quiet) && s.cpuHottest < 85 {
-            if context.inCall { fraction *= 0.6; reason = .call }
-            else if context.isNight { fraction *= 0.75; reason = .night }
+        // Calor que no se va: la curva sola se quedaría corta, así que se añade aire poco a poco.
+        // Con margen: unos grados sobre el objetivo no merecen más ruido ni más gasto.
+        if temp > target + 5 { extra += (temp - target - 5) * dt * Self.heatGain }
+        else if temp < target + 2 { extra -= dt * Self.heatDecay }
+        extra = min(mode == .quiet ? 0.1 : 0.2, max(0, extra))
+        if extra > 0 {
+            fraction = min(1, fraction + extra)
+            if extra > 0.05 && reason != .anticipating { reason = .sustained }
         }
-        if smart && context.isCharging && (s.battery ?? 0) > 38 && fraction < 0.35 {
+
+        if fraction > saving.cap {
+            fraction = saving.cap
+            reason = .saving
+        } else if saving >= .medium && temp > curve.start {
+            reason = .saving
+        }
+
+        // Contexto: en Inteligente y Silencio. Se desvanece entre 80° y 90° de punto caliente,
+        // sin saltos que hagan subir y bajar el ventilador.
+        if smart || mode == .quiet {
+            let calm: (factor: Double, why: Reason)? =
+                context.inCall ? (0.6, .call) : context.isNight ? (0.75, .night) : nil
+            let weight = min(1, max(0, (90 - hot) / 10))
+            if let calm, weight > 0 {
+                fraction *= 1 - (1 - calm.factor) * weight
+                if weight > 0.5 { reason = calm.why }
+            }
+        }
+        if hotBattery && fraction < 0.35 {
             fraction = 0.35
             reason = .hotBattery
         }
 
+        // Lo que sigue manda sobre el silencio: un punto muy caliente, o macOS ya frenando.
+        let onset = mode == .power ? 82.0 : smart ? 86 : 89
+        let spot = min(1, max(0, (hot - onset) / (Self.emergencyOn - onset))) * 0.8
+        if spot > fraction { fraction = spot; reason = .hotSpot }
+        // Hay trabajo de verdad y macOS avisa de que el calor empieza a pesar: enfriar ahora
+        // evita que frene. Con poca batería se prefiere ahorrar.
+        if demanding && context.pressure == .fair && fraction < 0.65 { fraction = 0.65; reason = .performance }
+        let throttled = switch context.pressure {
+        case .serious: 0.75
+        case .critical: 1.0
+        default: 0.0
+        }
+        if throttled > fraction { fraction = throttled; reason = .throttling }
+
         var rpm = fan.minRPM + fraction * (fan.maxRPM - fan.minRPM)
         let previous = lastRPM ?? fan.rpm
         if let held = lastRPM, abs(rpm - held) < Self.deadband, rpm > fan.minRPM, rpm < fan.maxRPM { rpm = held }
+        // Antes de frenar espera a que la calma dure, para no subir y bajar con cada pausa.
+        // En una llamada se baja ya.
+        if rpm < previous - 1 {
+            let since = lowerSince ?? time
+            lowerSince = since
+            if time - since < Self.lowerDelay && reason != .call { rpm = previous }
+        } else {
+            lowerSince = nil
+        }
         rpm = min(rpm, previous + Self.rpmUpPerSecond * dt)
         rpm = max(rpm, previous - Self.rpmDownPerSecond * dt)
         rpm = min(fan.maxRPM, max(fan.minRPM, rpm))

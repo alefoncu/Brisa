@@ -1,6 +1,7 @@
 import CoreAudio
 import Darwin
 import Foundation
+import IOKit
 import IOKit.ps
 
 /// Carga total de CPU entre dos lecturas.
@@ -49,6 +50,34 @@ public enum SystemState {
             let d = IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as? [String: Any]
             return d?[kIOPSIsChargingKey] as? Bool ?? false
         }
+    }
+
+    /// Si el Mac tira de batería y cuánta queda (0…1).
+    public static func battery() -> (onBattery: Bool, level: Double) {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else { return (false, 1) }
+        for source in list {
+            guard let d = IOPSGetPowerSourceDescription(blob, source)?.takeUnretainedValue() as? [String: Any],
+                  let now = d[kIOPSCurrentCapacityKey] as? Int,
+                  let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
+            return (d[kIOPSPowerSourceStateKey] as? String == kIOPSBatteryPowerValue, Double(now) / Double(max))
+        }
+        return (false, 1)
+    }
+
+    /// Uso de la gráfica (0…1); 0 si no se puede saber.
+    public static func gpuLoad() -> Double {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return 0 }
+        defer { IOObjectRelease(iterator) }
+        var highest = 0.0
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue() as? [String: Any]
+            if let percent = stats?["Device Utilization %"] as? Int { highest = max(highest, Double(percent) / 100) }
+            IOObjectRelease(service)
+        }
+        return highest
     }
 
     public static func isNight(_ date: Date = Date()) -> Bool {

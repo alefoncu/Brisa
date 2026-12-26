@@ -15,10 +15,15 @@ public struct Snapshot: Sendable, Equatable {
     public var cpuHottest: Double
     public var gpu: Double?
     public var battery: Double?
+    public var gpuHottest: Double?
     public var fan: FanReading?
-    public init(cpuAverage: Double, cpuHottest: Double, gpu: Double? = nil, battery: Double? = nil, fan: FanReading? = nil) {
-        self.cpuAverage = cpuAverage; self.cpuHottest = cpuHottest; self.gpu = gpu; self.battery = battery; self.fan = fan
+    public init(cpuAverage: Double, cpuHottest: Double, gpu: Double? = nil, gpuHottest: Double? = nil,
+                battery: Double? = nil, fan: FanReading? = nil) {
+        self.cpuAverage = cpuAverage; self.cpuHottest = cpuHottest; self.gpu = gpu
+        self.gpuHottest = gpuHottest; self.battery = battery; self.fan = fan
     }
+    /// El punto más caliente del chip, sea del procesador o de la gráfica.
+    public var hottest: Double { max(cpuHottest, gpuHottest ?? 0) }
 }
 
 /// Lee temperaturas y ventilador. Solo lectura. Las claves Tp*/Tg* son las de Apple Silicon.
@@ -58,6 +63,7 @@ public final class SensorReader {
             cpuAverage: cpu.reduce(0, +) / Double(cpu.count),
             cpuHottest: hottest,
             gpu: gpu.isEmpty ? nil : gpu.reduce(0, +) / Double(gpu.count),
+            gpuHottest: gpu.max(),
             battery: value("TB0T"),
             fan: fan
         )

@@ -18,7 +18,7 @@ extension Reason {
         switch self {
         case .systemMode: "El ventilador lo controla macOS."
         case .noData: "Sin datos fiables: manda macOS."
-        case .emergency: "Máximo aire hasta bajar de 88°."
+        case .emergency: "Calor extremo: máximo aire hasta bajar de 88°."
         case .anticipating: "La temperatura sube: se adelanta."
         case .heavyLoad: "Mucha carga: sube antes de que se note."
         case .call: "Micrófono en uso: menos ruido."
@@ -27,6 +27,12 @@ extension Reason {
         case .comfortable: "No hace falta más aire."
         case .warm: "Ajustando el aire a la temperatura."
         case .learned: "Ajustado a cómo se enfría tu Mac."
+        case .saving: "Ahorrando batería: el ventilador justo."
+        case .performance: "Trabajo exigente: enfría antes para no perder rendimiento."
+        case .idle: "En calma: macOS puede parar el ventilador."
+        case .hotSpot: "Un punto del chip está muy caliente: más aire."
+        case .sustained: "El calor no baja: añade aire poco a poco."
+        case .throttling: "macOS está frenando por calor: más aire."
         }
     }
 }

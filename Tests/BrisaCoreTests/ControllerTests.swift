@@ -35,14 +35,14 @@ private func settle(_ s: Snapshot, _ mode: Mode, _ context: Context = Context())
 func emergenciaVaAlMaximoSinSuavizarNiAtender(mode: Mode) {
     var c = Controller()
     let quiet = Context(inCall: true, isNight: true)
-    let d = c.decide(snap(60, hot: 96), context: quiet, mode: mode, at: 0)
+    let d = c.decide(snap(60, hot: 101), context: quiet, mode: mode, at: 0)
     #expect(rpm(d) == 7199)
     #expect(d.reason == .emergency)
 }
 
 @Test func emergenciaTieneHisteresis() {
     var c = Controller()
-    _ = c.decide(snap(60, hot: 96), context: Context(), mode: .smart, at: 0)
+    _ = c.decide(snap(60, hot: 101), context: Context(), mode: .smart, at: 0)
     #expect(c.decide(snap(60, hot: 90), context: Context(), mode: .smart, at: 1).reason == .emergency)
     #expect(c.decide(snap(60, hot: 80), context: Context(), mode: .smart, at: 2).reason != .emergency)
 }

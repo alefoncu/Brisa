@@ -75,11 +75,11 @@ struct Readings: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                tile("Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.cpuHottest.degrees)
+                tile("Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.hottest.degrees)
                 tile(monitor.snapshot?.fan.map { "Ventilador \($0.word)" } ?? "Ventilador", "fan.fill", .cyan, monitor.snapshot?.fan.map { "\($0.rpm.rpmText) rpm" })
                 tile("Procesador", "cpu.fill", .purple, "\(Int((monitor.context.cpuLoad * 100).rounded())) %")
             }
-            if monitor.control.active, let reason = monitor.decision?.reason {
+            if monitor.control.enabled, let reason = monitor.decision?.reason {
                 Text(reason.text).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

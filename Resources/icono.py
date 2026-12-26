@@ -16,8 +16,12 @@ def blade(a0, r0, R, sweep, w0, w1, p=1.6):
     return "M" + " L".join(front + tip + back) + "Z"
 def path(d): return f'<path d="{d}" stroke="#000" stroke-width="10" stroke-linejoin="round"/>'
 def arc(R, a, b, w):
+    """Banda rellena con puntas redondas: el .icns ignora los trazos y rellenaba el arco entero."""
     big = 1 if b - a > 180 else 0
-    return f'<path d="M{P(R, math.radians(a))}A{R} {R} 0 {big} 1 {P(R, math.radians(b))}" fill="none" stroke="#000" stroke-width="{w}" stroke-linecap="round"/>'
+    o, i, h = R + w/2, R - w/2, w/2
+    a, b = math.radians(a), math.radians(b)
+    return (f'<path d="M{P(o, a)}A{o} {o} 0 {big} 1 {P(o, b)}A{h} {h} 0 0 1 {P(i, b)}'
+            f'A{i} {i} 0 {big} 0 {P(i, a)}A{h} {h} 0 0 1 {P(o, a)}Z" fill="#000"/>')
 def circle(r, extra=""): return f'<circle cx="512" cy="512" r="{r}" {extra}/>'
 def rgb(h, al=1): return "srgb:" + ",".join(f"{int(h[i:i+2],16)/255:.5f}" for i in (0,2,4)) + f",{al:.5f}"
 def grad(a, b, al=1): return {"linear-gradient": [rgb(a, al), rgb(b, al)], "orientation": {"start": {"x":.3,"y":0}, "stop": {"x":.7,"y":1}}}

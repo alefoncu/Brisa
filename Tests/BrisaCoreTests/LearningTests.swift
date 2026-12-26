@@ -34,7 +34,7 @@ private func trained(cooling: Double = 1.2, samples: Int = 600) -> ThermalModel 
     var c = Controller()
     c.model = trained()
     let fan = FanReading(rpm: 3000, minRPM: 1199, maxRPM: 7199)
-    let d = c.decide(Snapshot(cpuAverage: 60, cpuHottest: 97, fan: fan), context: Context(), mode: .smart, at: 0)
+    let d = c.decide(Snapshot(cpuAverage: 60, cpuHottest: 101, fan: fan), context: Context(), mode: .smart, at: 0)
     #expect(d.command == .target(rpm: 7199))
 }
 

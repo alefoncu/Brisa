@@ -13,11 +13,11 @@ public struct HeatMeter: Sendable {
         if dt > Controller.maxGap { smoothed = nil; state = .good }
         let k = dt / (Controller.smoothing + dt)
         let average = smoothed.map { $0.average + (s.cpuAverage - $0.average) * k } ?? s.cpuAverage
-        let hottest = smoothed.map { $0.hottest + (s.cpuHottest - $0.hottest) * k } ?? s.cpuHottest
+        let hottest = smoothed.map { $0.hottest + (s.hottest - $0.hottest) * k } ?? s.hottest
         smoothed = (average, hottest)
 
         // Muy caliente sin suavizar: los mismos umbrales que la emergencia del ventilador.
-        if s.cpuHottest >= Controller.emergencyOn || (state == .veryHot && s.cpuHottest >= Controller.emergencyOff) {
+        if s.hottest >= Controller.emergencyOn || (state == .veryHot && s.hottest >= Controller.emergencyOff) {
             state = .veryHot
         } else if average >= 75 || hottest >= 85 || (state != .good && (average >= 70 || hottest >= 80)) {
             state = .hot

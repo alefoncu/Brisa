@@ -24,14 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem?
     private let popover = NSPopover()
     private var settingsWindow: NSWindow?
-    private var symbol = ""
+    private var shown = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        item.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        item.button?.imagePosition = .imageLeading
+        item.button?.imagePosition = .imageOnly
         self.item = item
 
         popover.behavior = .transient
@@ -45,16 +44,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateTitle() {
-        var title = monitor.snapshot?.cpuAverage.degrees ?? "—"
-        // Redondeadas a 50: el número no baila y la barra se redibuja menos.
-        if let rpm = monitor.snapshot?.fan?.rpm { title += "  \(((rpm / 50).rounded() * 50).rpmText)" }
-        // Solo se toca si cambia, para no redibujar la barra cada segundo.
-        if item?.button?.title != title { item?.button?.title = title }
-        // Sin icono, salvo que haya que mirar: mucho calor o control perdido.
-        let new = monitor.heat == .veryHot || monitor.control.problem != nil ? "exclamationmark.triangle.fill" : ""
-        if new != symbol {
-            symbol = new
-            item?.button?.image = new.isEmpty ? nil : NSImage(systemSymbolName: new, accessibilityDescription: "Brisa: atención")
+        let temperature = monitor.snapshot?.cpuAverage.degrees ?? "—"
+        let fan = monitor.snapshot?.fan
+        let level = fan.map { MenuBarImage.level(rpm: $0.rpm, min: $0.minRPM, max: $0.maxRPM) } ?? 0
+        // Con mucho calor o control perdido, el aviso sustituye al dibujo: ocupa lo mismo y se ve más.
+        let alert = monitor.heat == .veryHot || monitor.control.problem != nil
+
+        // Las rpm exactas quedan al pasar el ratón por encima.
+        var detail = "Procesador a \(temperature)"
+        if let fan { detail += ", ventilador \(fan.word) (\(fan.rpm.rpmText) rpm)" }
+        if item?.button?.toolTip != detail {
+            item?.button?.toolTip = detail
+            item?.button?.setAccessibilityLabel("Brisa. \(detail)")
+        }
+        // Solo se redibuja si cambia algo visible.
+        let new = "\(temperature) \(level) \(alert)"
+        if new != shown {
+            shown = new
+            item?.button?.image = MenuBarImage.make(temperature: temperature, level: level, alert: alert)
         }
     }
 
