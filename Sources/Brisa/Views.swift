@@ -442,6 +442,9 @@ struct SettingsView: View {
                         monitor.control.install()
                     }
                 }
+                if !monitor.control.installResult.isEmpty {
+                    Text(monitor.control.installResult).font(.callout).foregroundStyle(.secondary)
+                }
             }
             .padding(20).card()
         }

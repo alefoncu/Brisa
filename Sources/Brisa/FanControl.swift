@@ -18,6 +18,8 @@ final class FanControl {
     private(set) var active = false    // el componente confirmó que manda Brisa
     private(set) var status = "Manda macOS."
 
+    /// Resultado de la última instalación; aparte de `status`, que cambia cada segundo.
+    private(set) var installResult = ""
     @ObservationIgnored var onUnexpectedStop: ((String) -> Void)?
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var activity: NSObjectProtocol?
@@ -77,10 +79,11 @@ final class FanControl {
         var error: NSDictionary?
         NSAppleScript(source: source)?.executeAndReturnError(&error)
         if let error {
-            status = "No se instaló: \(error[NSAppleScript.errorMessage] as? String ?? "cancelado")"
+            installResult = "No se instaló: \(error[NSAppleScript.errorMessage] as? String ?? "cancelado")"
         } else {
-            status = "Componente instalado."
+            installResult = "Componente instalado a las \(Date().formatted(date: .omitted, time: .shortened))."
         }
+        NSLog("Brisa instalar: %@", installResult)
     }
 
     private func stop(_ message: String) {
