@@ -1,19 +1,59 @@
 # Brisa
 
-Control de ventiladores para Mac (probado en MacBook Pro M2, macOS 27).
+Control inteligente del ventilador para Mac con Apple Silicon.
 
-La app lee sensores y propone una velocidad. Si se instala el componente y se activa
-«Controlar ventilador», además la aplica.
+Brisa es una app nativa (SwiftUI) que muestra las temperaturas y la velocidad del ventilador, en una
+ventana y en la barra de menús, y decide a qué velocidad debería girar según lo que estés haciendo.
+No mira solo los grados: tiene en cuenta lo rápido que suben, la carga del procesador, si el
+micrófono está en uso, si es de noche y si la batería se calienta al cargar.
 
-- Compilar, probar e instalar la app en `~/Applications`: `./build.sh`
-- Instalar el componente: `sudo sh ~/Applications/Brisa.app/Contents/Resources/instalar.sh`
-- Quitarlo: `sudo sh ~/Applications/Brisa.app/Contents/Resources/desinstalar.sh`
-- Tras cambiar `BrisaHelper` o `FanGuard`, hay que recompilar y volver a instalar.
+Sin instalar nada más, solo lee los sensores y propone una velocidad. Si instalas el componente con
+permisos y activas «Controlar ventilador», además la aplica.
+
+## Modos
+
+| Modo | Qué hace |
+|---|---|
+| Inteligente | Se adapta al contexto: se anticipa a los picos y baja el ruido en llamadas y de noche. |
+| Silencio | Menos ruido: empieza a acelerar más tarde. |
+| Potencia | Más aire: empieza a acelerar antes. |
+| macOS | No interviene, solo observa. |
+
+## Requisitos
+
+- Mac con Apple Silicon y ventilador (probado solo en MacBook Pro M2, macOS 27).
+- macOS 26 o posterior.
+- Swift 6.2 o posterior (Xcode).
+- Un certificado «Apple Development» para firmar (vale el de una cuenta gratuita de Apple).
+
+## Instalación
+
+Compilar, probar e instalar la app en `~/Applications`:
+
+```sh
+./build.sh
+```
+
+Instalar el componente, solo si quieres que Brisa controle el ventilador:
+
+```sh
+sudo sh ~/Applications/Brisa.app/Contents/Resources/instalar.sh
+```
+
+Quitarlo:
+
+```sh
+sudo sh ~/Applications/Brisa.app/Contents/Resources/desinstalar.sh
+```
+
+Tras cambiar `BrisaHelper` o `FanGuard`, hay que recompilar y volver a instalar.
 
 Brisa recuerda si el control estaba activado y lo recupera al abrirse. «Abrir al iniciar sesión»
 se activa desde la propia app.
 
-## Protecciones (en el componente, `Sources/BrisaCore/FanGuard.swift`)
+## Protecciones
+
+Viven en el componente (`Sources/BrisaCore/FanGuard.swift`), así que valen aunque la app falle:
 
 - Sin órdenes durante 5 s (app cerrada, colgada o Mac en reposo): vuelve a macOS.
 - A 95 °C manda el máximo, pida lo que pida la app, hasta bajar de 88 °C.
@@ -22,5 +62,17 @@ se activa desde la propia app.
 - Al pararse, o al arrancar tras un cierre brusco, devuelve el mando.
 - Solo acepta conexiones de Brisa firmada por el mismo equipo de desarrollo.
 
-La app (`Sources/CSMC`) solo lee. La escritura (`Sources/CSMCWrite`) se limita a las dos claves
+La app solo lee (`Sources/CSMC`). La escritura (`Sources/CSMCWrite`) se limita a las dos claves
 del ventilador y solo la enlaza el componente.
+
+## Estructura
+
+- `Sources/Brisa`: la app.
+- `Sources/BrisaCore`: la lógica de decisión y las protecciones, cubiertas por tests.
+- `Sources/BrisaHelper`: el componente con permisos.
+- `Sources/CSMC`, `Sources/CSMCWrite`: lectura y escritura del SMC.
+
+## Aviso
+
+Es un proyecto personal que escribe en el SMC, una interfaz que Apple no documenta. Úsalo bajo tu
+responsabilidad.
