@@ -6,7 +6,6 @@ import ServiceManagement
 /// Lado de la app: envía órdenes al componente con permisos. Nunca escribe en el SMC.
 @MainActor @Observable
 final class FanControl {
-    static let installCommand = "sudo sh \"\(NSHomeDirectory())/Applications/Brisa.app/Contents/Resources/instalar.sh\""
 
     private(set) var installed = false
     private(set) var enabled = false
@@ -19,6 +18,7 @@ final class FanControl {
     private(set) var active = false    // el componente confirmó que manda Brisa
     private(set) var status = "Manda macOS."
 
+    @ObservationIgnored var onUnexpectedStop: ((String) -> Void)?
     @ObservationIgnored private var connection: NSXPCConnection?
     @ObservationIgnored private var activity: NSObjectProtocol?
 
@@ -64,7 +64,23 @@ final class FanControl {
                                                          reason: "Control del ventilador")
     }
 
+    /// Instala el componente desde la app. La contraseña la pide macOS en su propio diálogo.
+    func install() {
+        guard let script = Bundle.main.url(forResource: "instalar", withExtension: "sh") else { return }
+        let path = script.path(percentEncoded: false).replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"/bin/sh \" & quoted form of \"\(path)\" with administrator privileges"
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            status = "No se instaló: \(error[NSAppleScript.errorMessage] as? String ?? "cancelado")"
+        } else {
+            status = "Componente instalado."
+        }
+    }
+
     private func stop(_ message: String) {
+        if enabled && wanted { onUnexpectedStop?(message) }
         status = message
         enabled = false
         active = false

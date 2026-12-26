@@ -3,16 +3,30 @@ import Charts
 import SwiftUI
 
 enum Section_: String, CaseIterable, Identifiable {
-    case now, brain
+    case now, history, brain, settings
     var id: String { rawValue }
-    var title: String { self == .now ? "Ahora" : "Inteligencia" }
-    var icon: String { self == .now ? "waveform.path.ecg" : "sparkles" }
+    var title: String {
+        switch self {
+        case .now: "Ahora"
+        case .history: "Historial"
+        case .brain: "Inteligencia"
+        case .settings: "Ajustes"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .now: "waveform.path.ecg"
+        case .history: "chart.xyaxis.line"
+        case .brain: "sparkles"
+        case .settings: "slider.horizontal.3"
+        }
+    }
 }
 
 struct MainView: View {
     @Environment(Monitor.self) private var monitor
     @State private var section: Section_? = .now
-    /// Con la ventana cerrada o minimizada no se dibuja nada que dependa de los sensores.
+    /// Con la ventana cerrada, tapada del todo o la pantalla bloqueada no se dibuja nada que dependa de los sensores.
     @State private var onScreen = true
 
     var body: some View {
@@ -27,7 +41,16 @@ struct MainView: View {
         } detail: {
             ScrollView {
                 Group {
-                    if !onScreen { Color.clear } else if section == .brain { BrainView() } else { NowView() }
+                    if !onScreen {
+                        Color.clear
+                    } else {
+                        switch section ?? .now {
+                        case .now: NowView()
+                        case .history: HistoryView()
+                        case .brain: BrainView()
+                        case .settings: SettingsView()
+                        }
+                    }
                 }
                 .padding(16)
                 .transition(.opacity.combined(with: .offset(y: 10)))
@@ -40,9 +63,16 @@ struct MainView: View {
             }
         }
         .frame(minWidth: 940, minHeight: 640)
+        .task {
+            // Si se abre con la pantalla bloqueada no llega ningún aviso: se comprueba al empezar.
+            try? await Task.sleep(for: .seconds(2))
+            if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+                onScreen = window.occlusionState.contains(.visible)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
             guard let window = note.object as? NSWindow, window.identifier?.rawValue.hasPrefix("main") == true else { return }
-            onScreen = window.isVisible && !window.isMiniaturized
+            onScreen = window.occlusionState.contains(.visible)
         }
     }
 }
@@ -194,10 +224,10 @@ struct BrainView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Curvas base de cada modo").font(.headline)
+                    Text("Curvas de cada modo").font(.headline)
                     Chart {
-                        ForEach(Mode.allCases.filter { $0.curve != nil }) { mode in
-                            let curve = mode.curve!
+                        ForEach(Mode.allCases.filter { $0.defaultCurve != nil }) { mode in
+                            let curve = monitor.curve(for: mode)!
                             ForEach([30, curve.start, curve.full, 105], id: \.self) { temp in
                                 LineMark(x: .value("°C", temp),
                                          y: .value("Ventilador", min(100, max(0, (temp - curve.start) / (curve.full - curve.start) * 100))))
@@ -220,8 +250,29 @@ struct BrainView: View {
                     .frame(height: 220)
                 }
                 .padding(20).card()
+                learningCard
             }
         }
+    }
+
+    private var learningCard: some View {
+        let model = monitor.model
+        return VStack(alignment: .leading, spacing: 8) {
+            Label("Aprende tu Mac", systemImage: "brain").font(.headline)
+            if model.coefficients != nil {
+                Text("Ya sé cuánto enfría tu ventilador y lo uso en modo Inteligente.")
+                if let fan = model.fanNeeded(toHold: 72, load: 0.5) {
+                    Text("Ejemplo: con el procesador al 50 %, mantener 72° pide el ventilador al \(Int((fan * 100).rounded())) %.")
+                        .foregroundStyle(.secondary)
+                }
+            } else if model.progress < 1 {
+                Text("Recogiendo datos de tu uso normal. Se quedan en este Mac.")
+                ProgressView(value: model.progress) { Text("\(Int(model.progress * 100)) %").font(.caption) }
+            } else {
+                Text("Tengo datos, pero aún no bastan para sacar conclusiones fiables: necesito ver el ventilador a velocidades más distintas.")
+            }
+        }
+        .padding(20).card()
     }
 }
 
@@ -289,7 +340,6 @@ struct MenuView: View {
 
 struct ControlPanel: View {
     @Environment(Monitor.self) private var monitor
-    @State private var copied = false
 
     var body: some View {
         let control = monitor.control
@@ -303,16 +353,118 @@ struct ControlPanel: View {
                     .toggleStyle(.checkbox).font(.caption)
             } else {
                 Label("Solo lectura", systemImage: "eye").font(.callout)
-                Text("Para controlar el ventilador, instala el componente desde Terminal.")
+                Text("Para controlar el ventilador, instala el componente. macOS pedirá tu contraseña.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(copied ? "Copiado" : "Copiar comando") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(FanControl.installCommand, forType: .string)
-                    copied = true
-                }
+                Button("Instalar…") { control.install() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct HistoryView: View {
+    @Environment(Monitor.self) private var monitor
+    @State private var hours = 1
+
+    var body: some View {
+        let since = Date().addingTimeInterval(Double(-hours) * 3600)
+        let data = monitor.minutes.filter { $0.date >= since }
+        VStack(spacing: 14) {
+            Picker("Periodo", selection: $hours) {
+                Text("1 hora").tag(1)
+                Text("6 horas").tag(6)
+                Text("24 horas").tag(24)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 300)
+            if data.count < 2 {
+                ContentUnavailableView("Aún no hay historial", systemImage: "clock",
+                                       description: Text("Se guarda un punto por minuto mientras Brisa está abierta."))
+            } else {
+                chart("Temperatura media del procesador (°C)", data, { $0.temp }, .orange)
+                chart("Ventilador (rpm)", data, { $0.rpm }, .cyan)
+            }
+        }
+    }
+
+    private func chart(_ title: String, _ data: [Minute], _ value: @escaping (Minute) -> Double, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            // Un hueco de más de dos minutos (reposo) corta la línea.
+            Chart(Array(segments(data).enumerated()), id: \.offset) { index, segment in
+                ForEach(segment) { m in
+                    LineMark(x: .value("Hora", m.date), y: .value(title, value(m)), series: .value("Tramo", index))
+                        .foregroundStyle(color)
+                }
+            }
+            .frame(height: 190)
+        }
+        .padding(20).card()
+    }
+
+    private func segments(_ data: [Minute]) -> [[Minute]] {
+        data.reduce(into: [[Minute]]()) { result, minute in
+            if let last = result.last?.last, minute.date.timeIntervalSince(last.date) < 120 {
+                result[result.count - 1].append(minute)
+            } else {
+                result.append([minute])
+            }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @Environment(Monitor.self) private var monitor
+
+    var body: some View {
+        @Bindable var monitor = monitor
+        VStack(spacing: 14) {
+            ForEach(Mode.allCases.filter { $0.defaultCurve != nil }) { mode in
+                curveCard(mode)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Comportamiento").font(.headline)
+                Picker("En batería, el modo Inteligente usa", selection: $monitor.batteryRule) {
+                    ForEach(BatteryRule.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Usar lo aprendido en modo Inteligente", isOn: $monitor.usesLearning)
+                Toggle("Avisarme si hay 95° o Brisa suelta el control", isOn: $monitor.notifies)
+                HStack {
+                    Button("Olvidar lo aprendido") { monitor.forgetLearning() }
+                    Button(monitor.control.installed ? "Reinstalar componente" : "Instalar componente") {
+                        monitor.control.install()
+                    }
+                }
+            }
+            .padding(20).card()
+        }
+    }
+
+    private func curveCard(_ mode: Mode) -> some View {
+        let curve = monitor.curve(for: mode)!
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(mode.title).font(.headline)
+                Spacer()
+                Button("Restablecer") { monitor.setCurve(nil, for: mode) }
+                    .disabled(monitor.curves[mode] == nil)
+            }
+            slider("Empieza a acelerar", curve.start, Curve.startRange) {
+                monitor.setCurve(Curve(start: $0, full: curve.full), for: mode)
+            }
+            slider("Llega al máximo", curve.full, 45...Curve.maxFull) {
+                monitor.setCurve(Curve(start: min(curve.start, $0 - 10), full: $0), for: mode)
+            }
+        }
+        .padding(20).card()
+    }
+
+    private func slider(_ title: String, _ value: Double, _ range: ClosedRange<Double>, set: @escaping (Double) -> Void) -> some View {
+        HStack {
+            Text(title).frame(width: 150, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: { set($0.rounded()) }), in: range)
+                .accessibilityLabel(title)
+            Text(value.degrees).monospacedDigit().frame(width: 44, alignment: .trailing)
+        }
     }
 }

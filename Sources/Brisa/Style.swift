@@ -41,6 +41,7 @@ extension Reason {
         case .hotBattery: "La batería está templada mientras carga. Añado algo de aire."
         case .comfortable: "Todo está fresco. No hace falta más ruido."
         case .warm: "Hace algo de calor. Ajusto el aire a la temperatura."
+        case .learned: "Ajusto según lo que he aprendido de cómo se enfría tu Mac."
         }
     }
 }

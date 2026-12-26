@@ -51,6 +51,14 @@ Tras cambiar `BrisaHelper` o `FanGuard`, hay que recompilar y volver a instalar.
 Brisa recuerda si el control estaba activado y lo recupera al abrirse. «Abrir al iniciar sesión»
 se activa desde la propia app.
 
+## Aprendizaje, historial y ajustes
+
+- Brisa registra cómo se calienta y enfría el Mac. Con al menos una hora de datos variados, corrige la
+  curva del modo Inteligente, siempre dentro de un margen (−15 % / +25 %) y sin tocar las protecciones.
+- Las curvas, el modo en batería y los avisos se cambian en «Ajustes».
+- Datos en `~/Library/Application Support/Brisa`; no salen del Mac.
+- El icono se genera con `python3 Resources/icono.py`.
+
 ## Protecciones
 
 Viven en el componente (`Sources/BrisaCore/FanGuard.swift`), así que valen aunque la app falle:

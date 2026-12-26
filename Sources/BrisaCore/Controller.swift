@@ -3,14 +3,27 @@ import Foundation
 public enum Mode: String, CaseIterable, Sendable, Identifiable {
     case smart, quiet, power, system
     public var id: String { rawValue }
-    /// Temperatura media en la que empieza a acelerar y en la que llega al máximo.
-    public var curve: (start: Double, full: Double)? {
+    /// Curva de fábrica; el usuario puede cambiarla.
+    public var defaultCurve: Curve? {
         switch self {
-        case .smart: (55, 90)
-        case .quiet: (65, 95)
-        case .power: (42, 75)
+        case .smart: Curve(start: 55, full: 90)
+        case .quiet: Curve(start: 65, full: 95)
+        case .power: Curve(start: 42, full: 75)
         case .system: nil
         }
+    }
+}
+
+/// Temperatura media en la que empieza a acelerar y en la que llega al máximo.
+public struct Curve: Codable, Sendable, Equatable {
+    public static let startRange = 35.0...80.0
+    public static let maxFull = 100.0
+    public var start: Double
+    public var full: Double
+    /// Siempre válida: arranque dentro de rango y al menos 10° de recorrido.
+    public init(start: Double, full: Double) {
+        self.start = min(Self.startRange.upperBound, max(Self.startRange.lowerBound, start))
+        self.full = min(Self.maxFull, max(self.start + 10, full))
     }
 }
 
@@ -25,7 +38,7 @@ public struct Context: Sendable, Equatable {
 }
 
 public enum Reason: Sendable, Equatable {
-    case systemMode, noData, emergency, anticipating, heavyLoad, call, night, hotBattery, comfortable, warm
+    case systemMode, noData, emergency, anticipating, heavyLoad, call, night, hotBattery, comfortable, warm, learned
 }
 
 public enum Command: Sendable, Equatable {
@@ -58,13 +71,20 @@ public struct Controller: Sendable {
     private var lastTime: Double?
     public private(set) var inEmergency = false
 
+    /// Curvas cambiadas por el usuario.
+    public var curves: [Mode: Curve] = [:]
+    /// Lo aprendido sobre este Mac; corrige la curva del modo Inteligente dentro de límites.
+    public var model: ThermalModel?
+
     public init() {}
+
+    public func curve(for mode: Mode) -> Curve? { curves[mode] ?? mode.defaultCurve }
 
     public mutating func decide(_ snapshot: Snapshot?, context: Context, mode: Mode, at time: Double) -> Decision {
         // Sin datos fiables se suelta el control y se olvida el estado.
         guard let s = snapshot, let fan = s.fan, fan.maxRPM > fan.minRPM,
               s.cpuAverage.isFinite, s.cpuHottest.isFinite, s.cpuHottest > 0 else {
-            self = Controller()
+            history = []; lastRPM = nil; smoothed = nil; lastTime = nil; inEmergency = false
             return Decision(command: .release, reason: .noData, slope: 0)
         }
 
@@ -81,7 +101,7 @@ public struct Controller: Sendable {
         history.removeAll { time - $0.time > Self.window }
         let slope = Self.slope(history)
 
-        guard let curve = mode.curve else {
+        guard let curve = curve(for: mode) else {
             lastRPM = nil
             inEmergency = false
             return Decision(command: .release, reason: .systemMode, slope: slope)
@@ -108,6 +128,15 @@ public struct Controller: Sendable {
         }
 
         var fraction = min(1, max(0, (effective - curve.start) / (curve.full - curve.start)))
+
+        // Aprendido: si este Mac necesita más o menos aire que la curva para no pasar de la
+        // temperatura objetivo, se corrige. Acotado, para que un mal ajuste no haga daño.
+        if smart, reason != .anticipating,
+           let needed = model?.fanNeeded(toHold: (curve.start + curve.full) / 2, load: context.cpuLoad),
+           temp > curve.start {
+            let correction = min(0.25, max(-0.15, needed - fraction))
+            if abs(correction) > 0.05 { fraction = min(1, max(0, fraction + correction)); reason = .learned }
+        }
 
         // Contexto: solo en Inteligente y solo mientras no haga mucho calor.
         if smart && s.cpuHottest < 85 {

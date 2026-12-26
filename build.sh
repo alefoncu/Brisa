@@ -14,6 +14,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.brisa.mac</string>
 <key>CFBundleName</key><string>Brisa</string>
+<key>CFBundleIconName</key><string>Brisa</string>
+<key>CFBundleIconFile</key><string>Brisa</string>
 <key>CFBundleExecutable</key><string>Brisa</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>
@@ -25,6 +27,9 @@ RES="$APP/Contents/Resources"
 mkdir -p "$RES"
 cp "$BUILD/release/BrisaHelper" "$RES/local.brisa.helper"
 cp Resources/instalar.sh Resources/desinstalar.sh Resources/local.brisa.helper.plist "$RES/"
+# Icono con variantes clara y oscura (Icon Composer). Se regenera con: python3 Resources/icono.py
+xcrun actool Resources/Brisa.icon --compile "$RES" --app-icon Brisa --platform macosx \
+  --minimum-deployment-target 26.0 --output-partial-info-plist "$BUILD/icon.plist" --errors --warnings >/dev/null
 # App y componente se reconocen entre sí por la firma del mismo equipo.
 ID=$(security find-identity -v -p codesigning | awk '/Apple Development/{print $2; exit}')
 [ -n "$ID" ] || { echo "Falta un certificado Apple Development"; exit 1; }
