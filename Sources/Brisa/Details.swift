@@ -130,7 +130,7 @@ private struct TemperaturesView: View {
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
-                    Bar(fraction: (group.average - 34) / 61, color: infrared(group.average, light: colorScheme == .light))
+                    Bar(fraction: (group.average - 34) / 61, color: infrared(group.average, light: colorScheme == .light, battery: group.part == .battery))
                     if group.sensors.count > 1 {
                         Text("Punto más caliente \(group.hottest.degrees)").font(.caption).foregroundStyle(.secondary)
                     }
@@ -143,7 +143,7 @@ private struct TemperaturesView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) {
                     ForEach(group.sensors) { sensor in
                         HStack(spacing: 4) {
-                            Circle().fill(infrared(sensor.temp, light: colorScheme == .light)).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Circle().fill(infrared(sensor.temp, light: colorScheme == .light, battery: group.part == .battery)).frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(sensor.id).foregroundStyle(.secondary)
                             Text(sensor.temp.degrees)
                         }

@@ -119,9 +119,10 @@ private let palette: [(t: Double, r: Double, g: Double, b: Double)] = [
     (34, 31, 95, 208), (47, 53, 198, 232), (62, 255, 214, 10), (76, 255, 106, 0), (95, 255, 45, 32),
 ]
 
-/// Los mismos cortes, oscurecidos para que se lean sobre blanco (el amarillo puro no se ve).
+/// La misma escala para el modo claro: tonos vivos que aguantan sobre blanco, con verde y ámbar propios
+/// porque mezclando cian con amarillo oscurecido salían grises y mostazas.
 private let lightPalette: [(t: Double, r: Double, g: Double, b: Double)] = [
-    (34, 31, 95, 208), (47, 10, 127, 168), (62, 179, 131, 0), (76, 208, 82, 0), (95, 204, 31, 22),
+    (34, 10, 102, 235), (46, 0, 160, 214), (54, 18, 166, 90), (64, 238, 172, 0), (76, 244, 106, 10), (95, 220, 32, 36),
 ]
 
 private func rgb(_ temp: Double, _ palette: [(t: Double, r: Double, g: Double, b: Double)]) -> (Double, Double, Double) {
@@ -132,8 +133,17 @@ private func rgb(_ temp: Double, _ palette: [(t: Double, r: Double, g: Double, b
     return (a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
 }
 
-func infrared(_ temp: Double, light: Bool = false) -> Color {
-    let c = rgb(temp, light ? lightPalette : palette)
+/// La batería aguanta mucho menos que un chip: en la escala común sería siempre azul. Usa los mismos colores
+/// puestos sobre sus límites: verde en lo normal, naranja desde 35° y rojo a los 40°.
+private func batteryScale(_ temp: Double) -> Double {
+    let points: [(Double, Double)] = [(25, 34), (30, 46), (33, 54), (34.4, 58), (34.5, 76), (40, 95)]
+    let i = max(1, points.firstIndex { $0.0 >= temp } ?? points.count - 1)
+    let (a, b) = (points[i - 1], points[i])
+    return a.1 + (b.1 - a.1) * min(1, max(0, (temp - a.0) / (b.0 - a.0)))
+}
+
+func infrared(_ temp: Double, light: Bool = false, battery: Bool = false) -> Color {
+    let c = rgb(battery ? batteryScale(temp) : temp, light ? lightPalette : palette)
     return Color(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
 }
 
@@ -285,41 +295,37 @@ private struct MacDrawing: View, Equatable {
         turned.draw(Text("RAM").font(.system(size: 11, weight: .semibold)).foregroundStyle(tone(0x8791A2, 0x525B69)), at: .zero)
 
         for piece in [Piece.cpu, .gpu, .charger, .ssd, .wifi] {
-            var base = context
-            if !dark { base.addFilter(.shadow(color: .black.opacity(0.14), radius: 3, x: 0, y: 2)) }
-            box(&base, piece.rect, piece.radius, .color(tone(0x0D1118, 0xFFFFFF)))
-            guard let temp = temps[piece] else {
-                box(&context, piece.rect, piece.radius, .color(.clear), stroke: tone(0x3A4250, 0xBBC0CA), width: 1.4)
-                continue
-            }
-            let color = infrared(temp, light: !dark)
-            let tint = GraphicsContext.Shading.linearGradient(
-                Gradient(colors: [color.opacity(dark ? 0.42 : 0.2), color.opacity(dark ? 0.14 : 0.07)]),
-                startPoint: CGPoint(x: 0, y: piece.rect.minY), endPoint: CGPoint(x: 0, y: piece.rect.maxY))
-            if dark {
-                box(&context, piece.rect, piece.radius, tint, stroke: color, width: 1.6)
-                continue
-            }
-            // En claro el color va en una franja llena; el borde de color, solo si está templada o caliente.
-            box(&context, piece.rect, piece.radius, tint)
-            var strip = context
-            strip.clip(to: Path(roundedRect: piece.rect, cornerRadius: piece.radius))
-            strip.fill(Path(CGRect(x: piece.rect.minX, y: piece.rect.maxY - 5, width: piece.rect.width, height: 5)), with: .color(color))
-            let level = temps.level(piece)
-            box(&context, piece.rect, piece.radius, .color(.clear),
-                stroke: level == .normal ? .black.opacity(0.08) : level.tint(light: true), width: level == .normal ? 1 : 1.8)
+            surface(&context, piece.rect, piece.radius, temps[piece], temps.level(piece))
         }
-        // La batería solo se enciende si está templada.
-        let battery = temps.level(.battery)
+        // La batería, igual que las demás: sus cinco celdas van del color de su temperatura.
         for cell in Piece.cells {
-            box(&context, cell, 12, .color(tone(0x121720, 0xEEF0F3)), stroke: tone(0x252D3A, 0xD0D5DD), width: 1.2)
-            guard battery > .normal, let temp = temps[.battery] else { continue }
-            if dark {
-                box(&context, cell, 12, .color(infrared(temp).opacity(0.16)), stroke: infrared(temp).opacity(0.8), width: 1.4)
-            } else {
-                box(&context, cell, 12, .color(battery.tint(light: true).opacity(0.14)), stroke: battery.tint(light: true), width: 1.4)
-            }
+            surface(&context, cell, 12, temps[.battery], temps.level(.battery), battery: true)
         }
+    }
+
+    private func surface(_ context: inout GraphicsContext, _ rect: CGRect, _ radius: CGFloat, _ temp: Double?, _ level: Level, battery: Bool = false) {
+        var base = context
+        if !dark { base.addFilter(.shadow(color: .black.opacity(0.14), radius: 3, x: 0, y: 2)) }
+        box(&base, rect, radius, .color(tone(0x0D1118, 0xFFFFFF)))
+        guard let temp else {
+            box(&context, rect, radius, .color(.clear), stroke: tone(0x3A4250, 0xBBC0CA), width: 1.4)
+            return
+        }
+        let color = infrared(temp, light: !dark, battery: battery)
+        let tint = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: [color.opacity(dark ? 0.42 : 0.3), color.opacity(dark ? 0.14 : 0.12)]),
+            startPoint: CGPoint(x: 0, y: rect.minY), endPoint: CGPoint(x: 0, y: rect.maxY))
+        if dark {
+            box(&context, rect, radius, tint, stroke: color, width: 1.6)
+            return
+        }
+        // En claro el color va además en una franja llena; el borde fuerte, solo si está templada o caliente.
+        box(&context, rect, radius, tint)
+        var strip = context
+        strip.clip(to: Path(roundedRect: rect, cornerRadius: radius))
+        strip.fill(Path(CGRect(x: rect.minX, y: rect.maxY - 7, width: rect.width, height: 7)), with: .color(color))
+        box(&context, rect, radius, .color(.clear),
+            stroke: level == .normal ? color.opacity(0.45) : level.tint(light: true), width: level == .normal ? 1.2 : 2.2)
     }
 }
 
@@ -343,14 +349,7 @@ struct ScannerView: View {
         VStack(alignment: .leading, spacing: 12) {
             status(temps)
             scanner(temps, fan).zIndex(1)
-            HStack(spacing: 8) {
-                Text("34°")
-                LinearGradient(stops: palette.map { .init(color: infrared($0.t, light: colorScheme == .light), location: ($0.t - 34) / 61) },
-                               startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 4).clipShape(.capsule)
-                Text("95°")
-            }
-            .font(.caption).foregroundStyle(.secondary)
+            legend
             Text("Pulsa una pieza para ver más. La forma y la posición son orientativas.")
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
@@ -364,6 +363,30 @@ struct ScannerView: View {
                 try? await Task.sleep(for: .seconds(2))
             }
         }
+    }
+
+    /// La escala con marcas intermedias, para poder leer a qué temperatura corresponde cada color.
+    private var legend: some View {
+        let light = colorScheme == .light
+        let stops = (light ? lightPalette : palette).map {
+            Gradient.Stop(color: infrared($0.t, light: light), location: ($0.t - 34) / 61)
+        }
+        return VStack(spacing: 4) {
+            LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+                .frame(height: 8).clipShape(.capsule)
+            GeometryReader { geo in
+                ForEach([34.0, 50, 65, 80, 95], id: \.self) { t in
+                    Text(t.degrees)
+                        .fixedSize()
+                        .position(x: min(geo.size.width - 10, max(10, geo.size.width * (t - 34) / 61)), y: geo.size.height / 2)
+                }
+            }
+            .frame(height: 14)
+            Text("La batería aguanta menos: naranja desde 35°, rojo desde 40°.")
+        }
+        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Escala de color, de azul a 34 grados a rojo a 95. La batería se pone naranja desde 35 grados")
     }
 
     private var overflow: CGFloat {
@@ -641,7 +664,9 @@ private struct PiecePopover: View {
                 badge(.cyan, fan.word.prefix(1).uppercased() + fan.word.dropFirst())
             } else if let part = piece.part, let group {
                 let level = part.level(group.average)
-                badge(level.tint(light: light), level.word(feminine: piece.feminine))
+                // La etiqueta va con la media; si algún sensor ya se sale, que no parezca que se contradicen.
+                let mixed = level == .normal && part.level(group.hottest) > .normal
+                badge(level.tint(light: light), level.word(feminine: piece.feminine) + (mixed ? " de media" : ""))
             }
             Button(action: close) { Image(systemName: "xmark").font(.caption.bold()).frame(width: 22, height: 22) }
                 .buttonStyle(.plain)
@@ -702,7 +727,7 @@ private struct PiecePopover: View {
                         let height = max(6, min(1, (sensor.temp - part.range.lowerBound) / (part.range.upperBound - part.range.lowerBound)) * 44)
                         VStack(spacing: 3) {
                             RoundedRectangle(cornerRadius: labels ? 3 : 1.5)
-                                .fill(infrared(sensor.temp, light: light))
+                                .fill(infrared(sensor.temp, light: light, battery: piece == .battery))
                                 .frame(maxWidth: 22)
                                 .frame(height: height)
                                 .scaleEffect(y: shown || reduceMotion ? 1 : 0, anchor: .bottom)
