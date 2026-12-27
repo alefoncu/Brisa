@@ -30,12 +30,12 @@ struct PressStyle: ButtonStyle {
             Group {
                 if let tint = style.glass {
                     configuration.label
-                        .glassEffect(.regular.tint(tint.opacity(hovering ? 0.24 : 0.14)).interactive(), in: .rect(cornerRadius: 14))
+                        .glassEffect(.regular.tint(tint.opacity(hovering ? 0.24 : 0.14)).interactive(!reduceMotion), in: .rect(cornerRadius: 16))
                 } else {
                     configuration.label.opacity(pressed ? 0.7 : 1)
                 }
             }
-            .scaleEffect(reduceMotion ? 1 : pressed ? 0.96 : hovering ? 1.02 : 1)
+            .scaleEffect(reduceMotion ? 1 : pressed && style.glass == nil ? 0.96 : hovering ? 1.02 : 1)
             .animation(Motion.press, value: pressed)
             .animation(Motion.press, value: hovering)
             .onHover { hovering = style.lifts && $0 }

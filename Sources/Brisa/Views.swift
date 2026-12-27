@@ -5,6 +5,7 @@ import SwiftUI
 /// Estado, temperatura y quién manda: lo primero que se lee, igual en la ventana y en la barra de menús.
 struct StatusHeader: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(\.colorScheme) private var colorScheme
     var large = false
 
     var body: some View {
@@ -37,17 +38,18 @@ struct StatusHeader: View {
             Text(s.cpuAverage.degrees)
                 .font(.system(size: size * 0.29, weight: .bold, design: .rounded)).monospacedDigit()
                 .contentTransition(.numericText(value: s.cpuAverage))
-                .shadow(color: Color(nsColor: .windowBackgroundColor), radius: 8)
+                .shadow(color: colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : .clear, radius: 8)
                 .accessibilityLabel("Procesador a \(s.cpuAverage.degrees)")
         }
         .frame(width: size, height: size)
+        .background { Color.clear.glassEffect(.regular, in: .circle) }
     }
 
     private var state: some View {
         Text(monitor.heat.title)
             .font(large ? .title2 : .headline).bold()
             .padding(.horizontal, 14).padding(.vertical, 5)
-            .background(monitor.heat.color.opacity(0.24), in: .capsule)
+            .glassEffect(.regular.tint(monitor.heat.color.opacity(0.35)), in: .capsule)
             .contentTransition(.opacity)
             .animation(Motion.change, value: monitor.heat)
     }
@@ -61,10 +63,14 @@ struct StatusHeader: View {
 
 /// Un halo del color del estado: se nota de un vistazo si algo cambia.
 struct Glow: View {
+    /// Detrás del escáner, casi nada: el color ya lo ponen las piezas.
+    var quiet = false
     @Environment(Monitor.self) private var monitor
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         let color = monitor.heat.color
-        LinearGradient(colors: [color.opacity(0.28), color.opacity(0.06), .clear], startPoint: .top, endPoint: .bottom)
+        let strength = colorScheme == .dark ? 0.28 : quiet ? 0.08 : 0.16
+        LinearGradient(colors: [color.opacity(strength), color.opacity(strength / 5), .clear], startPoint: .top, endPoint: .bottom)
             .animation(.easeInOut(duration: 0.8), value: monitor.heat)
             .ignoresSafeArea()
     }
@@ -77,10 +83,12 @@ struct Readings: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            GlassEffectContainer(spacing: 4) {
             HStack(spacing: 8) {
                 tile(.temperatures, "Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.hottest.degrees)
                 tile(.scanner, monitor.snapshot?.fan.map { "Ventilador \($0.word)" } ?? "Ventilador", "fan.fill", .cyan, monitor.snapshot?.fan.map { "\($0.rpm.rpmText) rpm" })
                 tile(.processes, "Procesador", "cpu.fill", .purple, "\(Int((monitor.context.cpuLoad * 100).rounded())) %")
+            }
             }
             if monitor.control.enabled, let reason = monitor.decision?.reason {
                 Text(reason.text).font(.callout).foregroundStyle(.secondary)
@@ -149,9 +157,13 @@ struct HourChart: View {
                          series: .value("Tramo", p.segment))
                     .foregroundStyle(LinearGradient(colors: [.orange.opacity(0.4), .cyan.opacity(0.05)],
                                                     startPoint: .top, endPoint: .bottom))
+                    .alignsMarkStylesWithPlotArea()
                 LineMark(x: .value("Hora", p.minute.date), y: .value("Temperatura", p.minute.temp),
                          series: .value("Tramo", p.segment))
-                    .foregroundStyle(LinearGradient(colors: [.orange, .cyan], startPoint: .top, endPoint: .bottom))
+                    // El color va con la temperatura del eje, no con la altura de cada tramo: naranja desde 80°, azul por debajo de 55°.
+                    .foregroundStyle(LinearGradient(stops: [.init(color: .orange, location: (105.0 - 80) / 75), .init(color: .cyan, location: (105.0 - 55) / 75)],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .alignsMarkStylesWithPlotArea()
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 }
             }
@@ -179,7 +191,7 @@ struct ModePicker: View {
             ForEach(Mode.allCases) { segment($0) }
         }
         .padding(3)
-        .background(.quaternary, in: .capsule)
+        .glassEffect(.regular, in: .capsule)
         // Por valor, para que también se deslice al elegir desde la Touch Bar.
         .animation(reduceMotion ? nil : Motion.change, value: monitor.selected)
         .opacity(installed ? 1 : 0.5)
@@ -213,11 +225,11 @@ struct ModePicker: View {
 /// Solo aparece si hay algo que saber o que hacer.
 struct Notice: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Entra y sale fundiéndose; el resto se aparta con suavidad.
-        content
-            .transition(.opacity)
+        GlassEffectContainer { content }
             .animation(Motion.change, value: kind)
     }
 
@@ -257,11 +269,13 @@ struct Notice: View {
 
     private func box(_ color: Color, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8, content: content)
+            .buttonStyle(.borderedProminent)
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(color.opacity(0.16), in: .rect(cornerRadius: 10))
+            .glassEffect(.regular.tint(color.opacity(0.25)), in: .rect(cornerRadius: 16))
+            .glassEffectTransition(reduceMotion ? .identity : .materialize)
     }
 }
 
@@ -272,14 +286,13 @@ struct MainView: View {
     @Environment(Screen.self) private var screen
 
     var body: some View {
-        ScrollView {
-            ZStack(alignment: .top) {
+        ZStack(alignment: .top) {
             if onScreen, let shown = screen.detail {
-                DetailView(detail: shown) { screen.detail = nil }
-                    .padding(20)
+                DetailView(detail: shown, margin: 20) { screen.detail = nil }
                     .id(shown)
                     .enters(from: 24)
             } else if onScreen {
+                ScrollView {
                 VStack(spacing: 16) {
                     StatusHeader(large: true)
                     Readings(detail: Bindable(screen).detail)
@@ -297,14 +310,22 @@ struct MainView: View {
                     }
                 }
                 .padding(24)
+                }
+                .scrollEdgeEffectStyle(.soft, for: .top)
                 .enters(from: -24)
             }
-            }
-            .animation(Motion.change, value: screen.detail)
         }
+        .animation(Motion.change, value: screen.detail)
         // El escáner necesita sitio: la ventana se ensancha mientras está abierto.
         .frame(width: screen.detail == .scanner ? 560 : 420, height: 720)
-        .background(Glow())
+        .containerBackground(for: .window) {
+            ZStack {
+                Rectangle().fill(.thinMaterial)
+                // El fondo de la ventana no hereda el entorno de la vista: hay que dárselo.
+                Glow(quiet: screen.detail == .scanner).environment(monitor)
+            }
+        }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .task {
             // Si se abre con la pantalla bloqueada no llega ningún aviso: se comprueba al empezar.
             try? await Task.sleep(for: .seconds(2))
@@ -323,15 +344,24 @@ struct MenuView: View {
     var open: () -> Void
     var settings: () -> Void
     @Environment(Screen.self) private var screen
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// En claro, el material del popover deja pasar demasiado el fondo y el texto gris se pierde.
+    private func backdrop(quiet: Bool) -> some View {
+        ZStack {
+            if colorScheme == .light { Color(nsColor: .windowBackgroundColor).opacity(0.65) }
+            Glow(quiet: quiet)
+        }
+        .ignoresSafeArea()
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
             if let shown = screen.detail {
-                ScrollView {
-                    DetailView(detail: shown, compact: true) { screen.detail = nil }.padding(16)
-                }
-                .frame(width: 360, height: 560)
-                .background(Glow())
+                DetailView(detail: shown, compact: true, margin: 16) { screen.detail = nil }
+                // El escáner necesita más ancho para que las cifras y los nombres se lean.
+                .frame(width: shown == .scanner ? 440 : 360, height: 560)
+                .background(backdrop(quiet: shown == .scanner))
                 .id(shown)
                 .enters(from: 24)
             } else {
@@ -347,18 +377,20 @@ struct MenuView: View {
             Readings(detail: Bindable(screen).detail)
             Notice()
             ModePicker()
-            Divider()
-            HStack {
-                Button("Abrir Brisa", action: open)
-                Spacer()
-                Button("Ajustes…", action: settings)
-                Spacer()
-                Button("Salir") { NSApp.terminate(nil) }
+            GlassEffectContainer(spacing: 4) {
+                HStack {
+                    Button("Abrir Brisa", action: open)
+                    Spacer()
+                    Button("Ajustes…", action: settings)
+                    Spacer()
+                    Button("Salir") { NSApp.terminate(nil) }
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
             }
-            .buttonStyle(.borderless)
         }
         .padding(16)
         .frame(width: 330)
-        .background(Glow())
+        .background(backdrop(quiet: false))
     }
 }

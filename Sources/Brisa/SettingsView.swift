@@ -24,10 +24,12 @@ struct SettingsView: View {
                     Text("Aprender de este Mac")
                     Text(learning)
                 }
-                Button("Borrar lo aprendido…") { confirmForget = true }
-                    .confirmationDialog("¿Borrar lo aprendido sobre este Mac?", isPresented: $confirmForget) {
-                        Button("Borrar", role: .destructive) { monitor.forgetLearning() }
-                    }
+                LabeledContent("Lo aprendido sobre este Mac") {
+                    Button("Borrar…") { confirmForget = true }
+                        .confirmationDialog("¿Borrar lo aprendido sobre este Mac?", isPresented: $confirmForget) {
+                            Button("Borrar", role: .destructive) { monitor.forgetLearning() }
+                        }
+                }
                 LabeledContent("Componente del ventilador") {
                     Button(control.installed ? "Reinstalar…" : "Instalar…") { control.install() }
                 }
@@ -37,6 +39,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(.glass)
         .frame(width: 520, height: 480)
     }
 

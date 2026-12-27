@@ -10,7 +10,7 @@ enum Piece: CaseIterable {
     static let plane = CGSize(width: 760, height: 566)
     static let top: CGFloat = 38
     static let fanCenter = CGPoint(x: 215, y: 142)
-    /// Las celdas de la batería; la primera es la del centro, la que se toca.
+    /// Las celdas de la batería; la primera es la del centro, la que lleva la cifra.
     static let cells = [(248, 240, 264, 124), (108, 240, 134, 124), (518, 240, 134, 124),
                         (108, 370, 134, 134), (518, 370, 134, 134)].map { CGRect(x: $0.0, y: $0.1, width: $0.2, height: $0.3) }
 
@@ -25,6 +25,8 @@ enum Piece: CaseIterable {
         case .battery: Self.cells[0]
         }
     }
+    /// Todo lo que se puede pulsar y se ilumina: la batería son todas sus celdas.
+    var areas: [CGRect] { self == .battery ? Self.cells : [rect] }
     var radius: CGFloat {
         switch self {
         case .fan: rect.width / 2
@@ -96,6 +98,11 @@ extension Level {
         case .hot: .red
         }
     }
+    /// Para puntos y bordes: sobre blanco, el naranja y el rojo del sistema se quedan cortos.
+    func tint(light: Bool) -> Color {
+        guard light, self != .normal else { return color }
+        return infrared(self == .warm ? 76 : 95, light: true)
+    }
     func word(feminine: Bool) -> String {
         switch self {
         case .normal: "Normal"
@@ -112,7 +119,12 @@ private let palette: [(t: Double, r: Double, g: Double, b: Double)] = [
     (34, 31, 95, 208), (47, 53, 198, 232), (62, 255, 214, 10), (76, 255, 106, 0), (95, 255, 45, 32),
 ]
 
-private func rgb(_ temp: Double) -> (Double, Double, Double) {
+/// Los mismos cortes, oscurecidos para que se lean sobre blanco (el amarillo puro no se ve).
+private let lightPalette: [(t: Double, r: Double, g: Double, b: Double)] = [
+    (34, 31, 95, 208), (47, 10, 127, 168), (62, 179, 131, 0), (76, 208, 82, 0), (95, 204, 31, 22),
+]
+
+private func rgb(_ temp: Double, _ palette: [(t: Double, r: Double, g: Double, b: Double)]) -> (Double, Double, Double) {
     let t = min(95, max(34, temp))
     let i = max(1, palette.firstIndex { $0.t >= t } ?? palette.count - 1)
     let (a, b) = (palette[i - 1], palette[i])
@@ -120,8 +132,8 @@ private func rgb(_ temp: Double) -> (Double, Double, Double) {
     return (a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
 }
 
-func infrared(_ temp: Double) -> Color {
-    let c = rgb(temp)
+func infrared(_ temp: Double, light: Bool = false) -> Color {
+    let c = rgb(temp, light ? lightPalette : palette)
     return Color(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
 }
 
@@ -188,11 +200,14 @@ private struct MacDrawing: View, Equatable {
     }
 
     private func chassis(_ context: inout GraphicsContext) {
-        box(&context, CGRect(x: 6, y: 8, width: 748, height: 514), 34,
-            .linearGradient(Gradient(colors: [tone(0x6D737E, 0xDADDE2), tone(0x3A3F48, 0xB4B9C2)]), startPoint: CGPoint(x: 0, y: 8), endPoint: CGPoint(x: 0, y: 522)))
-        box(&context, 10, 12, 740, 506, 30, tone(0x0A0D13, 0xF5F6F8))
+        var shell = context
+        if !dark { shell.addFilter(.shadow(color: .black.opacity(0.18), radius: 4, x: 0, y: 2)) }
+        box(&shell, CGRect(x: 6, y: 8, width: 748, height: 514), 34,
+            .linearGradient(Gradient(colors: [tone(0x6D737E, 0xE6E8EC), tone(0x3A3F48, 0xC9CDD5)]), startPoint: CGPoint(x: 0, y: 8), endPoint: CGPoint(x: 0, y: 522)),
+            stroke: dark ? nil : hex(0xB4BAC4))
+        box(&context, 10, 12, 740, 506, 30, tone(0x0A0D13, 0xFAFAFC), stroke: dark ? nil : .white)
         box(&context, 130, 12, 500, 11, 5, tone(0x161B24, 0xD5D8DE))
-        for x0 in [152.0, 468] { for k in 0..<16 { box(&context, x0 + Double(k) * 9, 14, 4, 7, 2, tone(0x03050A, 0x8B919C)) } }
+        for x0 in [152.0, 468] { for k in 0..<16 { box(&context, x0 + Double(k) * 9, 14, 4, 7, 2, tone(0x03050A, 0x969DA9)) } }
         // Altavoces y trackpad, muy discretos.
         var dots = Path()
         for x0 in [34.0, 680] {
@@ -200,8 +215,8 @@ private struct MacDrawing: View, Equatable {
                 dots.addEllipse(in: CGRect(x: x0 + Double(c * 11 + (r % 2) * 5) - 1.8, y: 248.2 + Double(r) * 11.5, width: 3.6, height: 3.6))
             } }
         }
-        context.fill(dots, with: .color(tone(0x1D232E, 0xC9CDD4)))
-        box(&context, CGRect(x: 252, y: 376, width: 256, height: 128), 12, .color(.clear), stroke: tone(0x232A36, 0xCDD1D8), width: 1.4)
+        context.fill(dots, with: .color(tone(0x1D232E, 0xC8CDD6)))
+        box(&context, CGRect(x: 252, y: 376, width: 256, height: 128), 12, .color(.clear), stroke: tone(0x232A36, 0xD6DAE1), width: 1.4)
     }
 
     private func board(_ context: inout GraphicsContext) {
@@ -216,12 +231,13 @@ private struct MacDrawing: View, Equatable {
         path.addCurve(to: CGPoint(x: 138, y: 218), control1: CGPoint(x: 260, y: 236), control2: CGPoint(x: 170, y: 236))
         path.addQuadCurve(to: CGPoint(x: 128, y: 200), control: CGPoint(x: 128, y: 210))
         path.closeSubpath()
-        context.fill(path, with: .color(tone(0x0E1D1D, 0xDCEBE5)))
-        context.stroke(path, with: .color(tone(0x1F3A37, 0xAECBC0)), lineWidth: 1.2)
+        context.fill(path, with: .color(tone(0x0E1D1D, 0xEBEEF2)))
+        context.stroke(path, with: .color(tone(0x1F3A37, 0xD5DAE1)), lineWidth: 1.2)
     }
 
     /// El resplandor del chip, del color de su temperatura.
     private func heat(_ context: inout GraphicsContext) {
+        guard dark else { return }
         var layer = context
         layer.clip(to: Path(roundedRect: CGRect(x: 10, y: 12, width: 740, height: 506), cornerRadius: 30))
         func glow(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ temp: Double?, _ opacity: Double) {
@@ -234,16 +250,21 @@ private struct MacDrawing: View, Equatable {
                      with: .radialGradient(Gradient(colors: [color.opacity(opacity), color.opacity(0)]),
                                            center: .zero, startRadius: 0, endRadius: rx))
         }
-        glow(414, 144, 190, 130, temps[.cpu], dark ? 0.42 : 0.34)
-        glow(226, 52, 110, 44, temps[.cpu].map { $0 - 8 }, dark ? 0.4 : 0.32)
+        glow(414, 144, 190, 130, temps[.cpu], 0.42)
+        glow(226, 52, 110, 44, temps[.cpu].map { $0 - 8 }, 0.4)
     }
 
     private func cooling(_ context: inout GraphicsContext) {
-        context.stroke(pipes.wide, with: .color(tone(0xB9774A, 0xC4845A)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
-        context.stroke(pipes.thin, with: .color(tone(0xB9774A, 0xC4845A)), style: StrokeStyle(lineWidth: 6, lineCap: .round))
-        for k in 0..<15 { box(&context, 160 + Double(k) * 8.4, 30, 4, 30, 1.5, tone(0x8D6148, 0xC79674)) }
+        context.stroke(pipes.wide, with: .color(tone(0xB9774A, 0xC47546)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+        context.stroke(pipes.thin, with: .color(tone(0xB9774A, 0xC47546)), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+        if !dark {
+            // Un brillo por el centro del tubo, para que tenga volumen.
+            context.stroke(pipes.wide, with: .color(hex(0xE8AD88)), style: StrokeStyle(lineWidth: 3.6, lineCap: .round))
+            context.stroke(pipes.thin, with: .color(hex(0xE8AD88)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        }
+        for k in 0..<15 { box(&context, 160 + Double(k) * 8.4, 30, 4, 30, 1.5, tone(0x8D6148, 0xD4A283)) }
         let c = Piece.fanCenter
-        for (radius, fill, stroke) in [(76.0, tone(0x141A24, 0xE4E7EC), tone(0x3B4452, 0xAEB4BF)), (65, tone(0x06080C, 0xD2D6DE), tone(0x06080C, 0xD2D6DE))] {
+        for (radius, fill, stroke) in [(76.0, tone(0x141A24, 0xE8EAEE), tone(0x3B4452, 0xBFC5CE)), (65, tone(0x06080C, 0xD9DDE4), tone(0x06080C, 0xD9DDE4))] {
             box(&context, CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2), radius,
                 .color(fill), stroke: stroke, width: 1.5)
         }
@@ -256,30 +277,47 @@ private struct MacDrawing: View, Equatable {
             box(&context, 19, y + 10.5, 15, 5, 0, tone(0x2C3441, 0xAEB4BF))
         }
         // El chip: procesador, gráfica y memoria. De la memoria no hay sensor, así que queda en gris.
-        box(&context, 310, 82, 244, 124, 14, tone(0x1B212B, 0xE6E8ED), stroke: hex(0xB39662), width: 1.4)
-        box(&context, 528, 92, 18, 104, 5, tone(0x11151D, 0xD8DBE2), stroke: tone(0x3A4250, 0xBBC0CA))
+        box(&context, 310, 82, 244, 124, 14, tone(0x1B212B, 0xF3F4F6), stroke: tone(0xB39662, 0xB89A62), width: 1.4)
+        box(&context, 528, 92, 18, 104, 5, tone(0x11151D, 0xE1E4E9), stroke: tone(0x3A4250, 0xC8CDD6))
         var turned = context
         turned.translateBy(x: 537, y: 144)
         turned.rotate(by: .degrees(-90))
-        turned.draw(Text("RAM").font(.system(size: 11, weight: .semibold)).foregroundStyle(tone(0x8791A2, 0x556070)), at: .zero)
+        turned.draw(Text("RAM").font(.system(size: 11, weight: .semibold)).foregroundStyle(tone(0x8791A2, 0x525B69)), at: .zero)
 
         for piece in [Piece.cpu, .gpu, .charger, .ssd, .wifi] {
-            box(&context, piece.rect, piece.radius, .color(tone(0x0D1118, 0xFFFFFF)))
+            var base = context
+            if !dark { base.addFilter(.shadow(color: .black.opacity(0.14), radius: 3, x: 0, y: 2)) }
+            box(&base, piece.rect, piece.radius, .color(tone(0x0D1118, 0xFFFFFF)))
             guard let temp = temps[piece] else {
                 box(&context, piece.rect, piece.radius, .color(.clear), stroke: tone(0x3A4250, 0xBBC0CA), width: 1.4)
                 continue
             }
-            let color = infrared(temp)
-            box(&context, piece.rect, piece.radius,
-                .linearGradient(Gradient(colors: [color.opacity(dark ? 0.42 : 0.38), color.opacity(0.14)]),
-                                startPoint: CGPoint(x: 0, y: piece.rect.minY), endPoint: CGPoint(x: 0, y: piece.rect.maxY)),
-                stroke: color, width: 1.6)
+            let color = infrared(temp, light: !dark)
+            let tint = GraphicsContext.Shading.linearGradient(
+                Gradient(colors: [color.opacity(dark ? 0.42 : 0.2), color.opacity(dark ? 0.14 : 0.07)]),
+                startPoint: CGPoint(x: 0, y: piece.rect.minY), endPoint: CGPoint(x: 0, y: piece.rect.maxY))
+            if dark {
+                box(&context, piece.rect, piece.radius, tint, stroke: color, width: 1.6)
+                continue
+            }
+            // En claro el color va en una franja llena; el borde de color, solo si está templada o caliente.
+            box(&context, piece.rect, piece.radius, tint)
+            var strip = context
+            strip.clip(to: Path(roundedRect: piece.rect, cornerRadius: piece.radius))
+            strip.fill(Path(CGRect(x: piece.rect.minX, y: piece.rect.maxY - 5, width: piece.rect.width, height: 5)), with: .color(color))
+            let level = temps.level(piece)
+            box(&context, piece.rect, piece.radius, .color(.clear),
+                stroke: level == .normal ? .black.opacity(0.08) : level.tint(light: true), width: level == .normal ? 1 : 1.8)
         }
         // La batería solo se enciende si está templada.
+        let battery = temps.level(.battery)
         for cell in Piece.cells {
-            box(&context, cell, 12, .color(tone(0x121720, 0xE7E9ED)), stroke: tone(0x252D3A, 0xC8CCD4), width: 1.2)
-            if temps.level(.battery) > .normal, let temp = temps[.battery] {
-                box(&context, cell, 12, .color(infrared(temp).opacity(dark ? 0.16 : 0.22)), stroke: infrared(temp).opacity(0.8), width: 1.4)
+            box(&context, cell, 12, .color(tone(0x121720, 0xEEF0F3)), stroke: tone(0x252D3A, 0xD0D5DD), width: 1.2)
+            guard battery > .normal, let temp = temps[.battery] else { continue }
+            if dark {
+                box(&context, cell, 12, .color(infrared(temp).opacity(0.16)), stroke: infrared(temp).opacity(0.8), width: 1.4)
+            } else {
+                box(&context, cell, 12, .color(battery.tint(light: true).opacity(0.14)), stroke: battery.tint(light: true), width: 1.4)
             }
         }
     }
@@ -307,7 +345,7 @@ struct ScannerView: View {
             scanner(temps, fan).zIndex(1)
             HStack(spacing: 8) {
                 Text("34°")
-                LinearGradient(stops: palette.map { .init(color: infrared($0.t), location: ($0.t - 34) / 61) },
+                LinearGradient(stops: palette.map { .init(color: infrared($0.t, light: colorScheme == .light), location: ($0.t - 34) / 61) },
                                startPoint: .leading, endPoint: .trailing)
                     .frame(height: 4).clipShape(.capsule)
                 Text("95°")
@@ -387,21 +425,23 @@ struct ScannerView: View {
                 MacDrawing(temps: temps, dark: colorScheme == .dark).equatable()
                     .accessibilityHidden(true)
                 // Lo que se mueve lo anima Core Animation: la app no gasta CPU por fotograma.
-                MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, ((temps[.cpu] ?? 40) / 4).rounded() * 4))), still: reduceMotion, dark: colorScheme == .dark)
+                MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, ((temps[.cpu] ?? 40) / 4).rounded() * 4), light: colorScheme == .light)), still: reduceMotion, dark: colorScheme == .dark)
                     .accessibilityHidden(true)
                 readings(temps, fan, k: k, frame: frame).allowsHitTesting(false).accessibilityHidden(true)
                 // Con un desplegable abierto, el resto se oscurece; pulsar fuera lo cierra.
                 Dim(area: frame(CGRect(x: 6, y: 8, width: 748, height: 514)), areaRadius: 34 * k,
-                    hole: selected.map { frame($0.rect) }, radius: (selected?.radius ?? 0) * k)
-                    .fill(Color.black.opacity(selected == nil ? 0 : colorScheme == .dark ? 0.55 : 0.22), style: FillStyle(eoFill: true))
+                    holes: selected?.areas.map(frame) ?? [], radius: (selected?.radius ?? 0) * k)
+                    .fill((colorScheme == .dark ? Color.black.opacity(0.55) : Color.white.opacity(0.62)).opacity(selected == nil ? 0 : 1), style: FillStyle(eoFill: true))
                     .contentShape(.rect)
                     .onTapGesture { select(nil) }
                     .allowsHitTesting(selected != nil)
                     .accessibilityHidden(true)
                 ForEach(Piece.allCases, id: \.self) { piece in
-                    let r = frame(piece.rect)
+                    let areas = piece.areas.map(frame)
+                    let r = areas.dropFirst().reduce(areas[0]) { $0.union($1) }
+                    let shape = Areas(rects: areas.map { $0.offsetBy(dx: -r.minX, dy: -r.minY) }, radius: piece.radius * k)
                     Button { select(selected == piece ? nil : piece) } label: { Color.clear }
-                        .buttonStyle(PieceStyle(radius: piece.radius * k, selected: selected == piece))
+                        .buttonStyle(PieceStyle(shape: shape, selected: selected == piece))
                         .frame(width: r.width, height: r.height)
                         .position(x: r.midX, y: r.midY)
                         .accessibilityLabel("\(piece.title) \(value(piece, temps, fan))")
@@ -429,7 +469,7 @@ struct ScannerView: View {
                 if piece == .fan {
                     VStack(spacing: -1) {
                         Text(fan.map { $0.rpm.rpmText } ?? "—").font(.system(size: max(9, 17 * k), weight: .bold)).monospacedDigit()
-                        Text("rpm").font(.system(size: max(7, 11 * k))).foregroundStyle(.primary.opacity(0.62))
+                        Text("rpm").font(.system(size: max(7, 11 * k))).foregroundStyle(colorScheme == .dark ? .white.opacity(0.62) : hex(0x48484A))
                     }
                     .position(x: r.midX, y: r.midY)
                 } else {
@@ -438,12 +478,12 @@ struct ScannerView: View {
                         Text(temps[piece]?.degrees ?? "—")
                             .font(.system(size: max(11, big * k), weight: .bold)).monospacedDigit()
                         Text(compact ? piece.shortTitle : piece.title)
-                            .font(.system(size: max(8, 14 * k), weight: .medium)).foregroundStyle(.primary.opacity(0.75))
+                            .font(.system(size: max(9.5, 14 * k), weight: .medium)).foregroundStyle(colorScheme == .dark ? .white.opacity(0.8) : hex(0x48484A))
                     }
                     .fixedSize()
                     .position(x: r.midX, y: r.midY)
                     if temps.level(piece) > .normal {
-                        Circle().fill(temps.level(piece).color)
+                        Circle().fill(temps.level(piece).tint(light: colorScheme == .light))
                             .overlay(Circle().strokeBorder(colorScheme == .dark ? hex(0x0A0D13) : .white, lineWidth: 2))
                             .frame(width: max(9, 16 * k), height: max(9, 16 * k))
                             .position(x: r.maxX, y: r.minY)
@@ -451,7 +491,7 @@ struct ScannerView: View {
                 }
             }
         }
-        .foregroundStyle(colorScheme == .dark ? .white : hex(0x14181F))
+        .foregroundStyle(colorScheme == .dark ? .white : hex(0x1D1D1F))
     }
 
     private func value(_ piece: Piece, _ temps: Temps, _ fan: FanReading?) -> String {
@@ -479,18 +519,29 @@ struct ScannerView: View {
 private struct Dim: Shape {
     var area: CGRect
     var areaRadius: CGFloat
-    var hole: CGRect?
+    var holes: [CGRect]
     var radius: CGFloat
     func path(in rect: CGRect) -> Path {
         var path = Path(roundedRect: area, cornerRadius: areaRadius)
-        if let hole { path.addRoundedRect(in: hole, cornerSize: CGSize(width: radius, height: radius)) }
+        for hole in holes { path.addRoundedRect(in: hole, cornerSize: CGSize(width: radius, height: radius)) }
+        return path
+    }
+}
+
+/// La silueta de una pieza: uno o varios recuadros redondeados.
+private struct Areas: Shape {
+    var rects: [CGRect]
+    var radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for r in rects { path.addRoundedRect(in: r, cornerSize: CGSize(width: radius, height: radius)) }
         return path
     }
 }
 
 /// La pieza se ilumina al pasar el ratón, se hunde al pulsarla y, elegida, se rodea de blanco.
 private struct PieceStyle: ButtonStyle {
-    var radius: CGFloat
+    var shape: Areas
     var selected: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -502,12 +553,13 @@ private struct PieceStyle: ButtonStyle {
         let style: PieceStyle
         @State private var hovering = false
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorScheme) private var colorScheme
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: style.radius)
+            let shape = style.shape
             configuration.label
                 .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0), in: shape)
-                .overlay(shape.strokeBorder(Color.primary, lineWidth: style.selected ? 2 : 0))
+                .overlay(shape.stroke((colorScheme == .dark ? Color.white : Color.accentColor).opacity(style.selected ? 1 : 0), lineWidth: 2.5))
                 .contentShape(shape)
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
                 .animation(Motion.press, value: configuration.isPressed)
@@ -518,6 +570,21 @@ private struct PieceStyle: ButtonStyle {
 }
 
 // MARK: - Desplegable
+
+/// Recuadro redondeado con la flecha arriba, en una sola silueta para que el cristal sea de una pieza.
+private struct Bubble: Shape {
+    var arrowX: CGFloat
+    func path(in rect: CGRect) -> Path {
+        let body = CGRect(x: rect.minX, y: rect.minY + 7, width: rect.width, height: rect.height - 7)
+        let arrow = Path {
+            $0.move(to: CGPoint(x: arrowX - 9, y: body.minY + 1))
+            $0.addLine(to: CGPoint(x: arrowX, y: rect.minY))
+            $0.addLine(to: CGPoint(x: arrowX + 9, y: body.minY + 1))
+            $0.closeSubpath()
+        }
+        return Path(roundedRect: body, cornerRadius: 18).union(arrow)
+    }
+}
 
 private struct PiecePopover: View {
     var piece: Piece
@@ -531,7 +598,7 @@ private struct PiecePopover: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
-    private var fill: Color { colorScheme == .dark ? hex(0x212126) : .white }
+    private var light: Bool { colorScheme == .light }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -550,16 +617,8 @@ private struct PiecePopover: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(fill, in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12)))
-        .overlay(alignment: .topLeading) {
-            Rectangle().fill(fill)
-                .frame(width: 12, height: 12)
-                .rotationEffect(.degrees(45))
-                .offset(x: arrowX - 6, y: -6)
-        }
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.2), radius: 18, y: 12)
-        .padding(.top, 6)
+        .padding(.top, 7)
+        .glassEffect(.regular.tint(light ? .white.opacity(0.55) : hex(0x212126, 0.6)), in: Bubble(arrowX: arrowX))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(piece.title)
         .onAppear { shown = true }
@@ -582,7 +641,7 @@ private struct PiecePopover: View {
                 badge(.cyan, fan.word.prefix(1).uppercased() + fan.word.dropFirst())
             } else if let part = piece.part, let group {
                 let level = part.level(group.average)
-                badge(level.color, level.word(feminine: piece.feminine))
+                badge(level.tint(light: light), level.word(feminine: piece.feminine))
             }
             Button(action: close) { Image(systemName: "xmark").font(.caption.bold()).frame(width: 22, height: 22) }
                 .buttonStyle(.plain)
@@ -643,7 +702,7 @@ private struct PiecePopover: View {
                         let height = max(6, min(1, (sensor.temp - part.range.lowerBound) / (part.range.upperBound - part.range.lowerBound)) * 44)
                         VStack(spacing: 3) {
                             RoundedRectangle(cornerRadius: labels ? 3 : 1.5)
-                                .fill(infrared(sensor.temp))
+                                .fill(infrared(sensor.temp, light: light))
                                 .frame(maxWidth: 22)
                                 .frame(height: height)
                                 .scaleEffect(y: shown || reduceMotion ? 1 : 0, anchor: .bottom)
@@ -780,7 +839,7 @@ private final class MotionView: NSView {
             blades.addQuadCurve(to: CGPoint(x: 13, y: -61), control: CGPoint(x: 17, y: -43), transform: turn)
         }
         rotor.path = blades
-        rotor.strokeColor = NSColor(hex(state.dark ? 0x8A94A6 : 0x57606E)).cgColor
+        rotor.strokeColor = NSColor(hex(state.dark ? 0x8A94A6 : 0x626B79)).cgColor
         rotor.fillColor = nil
         rotor.lineWidth = 3
         rotor.lineCap = .round
@@ -789,7 +848,7 @@ private final class MotionView: NSView {
         let hub = CAShapeLayer()
         hub.path = CGPath(ellipseIn: CGRect(x: c.x - 27, y: c.y + Piece.top - 27, width: 54, height: 54), transform: nil)
         hub.fillColor = NSColor(hex(state.dark ? 0x1D2430 : 0xFFFFFF)).cgColor
-        hub.strokeColor = NSColor(hex(state.dark ? 0x485263 : 0xAEB4BF)).cgColor
+        hub.strokeColor = NSColor(hex(state.dark ? 0x485263 : 0xB8BFC9)).cgColor
         root.addSublayer(hub)
         guard rpm > 0 else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
@@ -818,7 +877,7 @@ private final class MotionView: NSView {
     }
 
     private func addAir(rpm: Double, hot: NSColor) {
-        let cold = NSColor(hex(state.dark ? 0x6BC7FF : 0x1E86D6))
+        let cold = NSColor(hex(state.dark ? 0x6BC7FF : 0x0A72C9))
         func path(_ a: (Double, Double), _ b: (Double, Double), _ c: (Double, Double), _ d: (Double, Double)) -> CGPath {
             let p = CGMutablePath()
             p.move(to: CGPoint(x: a.0, y: a.1))
@@ -835,7 +894,7 @@ private final class MotionView: NSView {
             dashed(path((x0, 28), (x0, 6), (x1, -8), (x1, -34)), hot, width: 3.5, dash: [2, 13], speed: speed)
         }
         // El calor viaja por los tubos, del chip a las aletas.
-        let pulse = NSColor(hex(state.dark ? 0xFFD9A1 : 0xFFF0DA, 0.9))
+        let pulse = NSColor(hex(state.dark ? 0xFFD9A1 : 0xFFFFFF, 0.85))
         dashed(pipes.wide.cgPath, pulse, width: 3.3, dash: [14, 34], speed: speed)
         dashed(pipes.thin.cgPath, pulse, width: 1.8, dash: [14, 34], speed: speed)
     }

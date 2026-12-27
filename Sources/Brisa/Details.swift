@@ -24,26 +24,38 @@ enum Detail {
 struct DetailView: View {
     var detail: Detail
     var compact = false
+    var margin: CGFloat = 0
     var back: () -> Void
     /// La pieza abierta en el escáner: mientras la haya, Escape la cierra a ella y no la vista.
     @State private var piece: Piece?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ScrollView {
+            Group {
+                switch detail {
+                case .temperatures: TemperaturesView()
+                case .scanner: ScannerView(compact: compact, selected: $piece)
+                case .processes: ProcessesView()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, margin).padding(.bottom, margin).padding(.top, 6)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        // La cabecera se queda arriba; lo que sube se desvanece por detrás.
+        .safeAreaBar(edge: .top) {
             HStack(spacing: 10) {
                 Button(action: back) { Label("Atrás", systemImage: "chevron.left") }
                     .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
                     .keyboardShortcut(piece == nil ? .cancelAction : nil)
                 Text(detail.title).font(.title2).bold()
                     .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
             }
-            switch detail {
-            case .temperatures: TemperaturesView()
-            case .scanner: ScannerView(compact: compact, selected: $piece)
-            case .processes: ProcessesView()
-            }
+            .padding(.horizontal, margin).padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -62,7 +74,7 @@ private extension SensorGroup.Part {
 
 private extension View {
     func card() -> some View {
-        padding(12).frame(maxWidth: .infinity, alignment: .leading).glassEffect(.regular, in: .rect(cornerRadius: 14))
+        padding(12).frame(maxWidth: .infinity, alignment: .leading).glassEffect(.regular, in: .rect(cornerRadius: 16))
     }
 }
 
@@ -83,13 +95,16 @@ private struct Bar: View {
 
 private struct TemperaturesView: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(\.colorScheme) private var colorScheme
     @State private var groups: [SensorGroup] = []
     @State private var open: Set<SensorGroup.Part> = []
 
     var body: some View {
-        VStack(spacing: 10) {
-            ForEach(groups.sorted { $0.average > $1.average }) { row($0) }
-            if groups.isEmpty { Text("No puedo leer los sensores.").foregroundStyle(.secondary) }
+        GlassEffectContainer(spacing: 4) {
+            VStack(spacing: 10) {
+                ForEach(groups.sorted { $0.average > $1.average }) { row($0) }
+                if groups.isEmpty { Text("No puedo leer los sensores.").foregroundStyle(.secondary) }
+            }
         }
         .task {
             while !Task.isCancelled {
@@ -110,12 +125,12 @@ private struct TemperaturesView: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(group.part.title).font(.headline)
                         Text(count).font(.caption).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(expanded ? 90 : 0))
                         Spacer()
                         Text(group.average.degrees).font(.title3).bold().monospacedDigit()
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
-                    Bar(fraction: group.average / 100, color: infrared(group.average))
+                    Bar(fraction: (group.average - 34) / 61, color: infrared(group.average, light: colorScheme == .light))
                     if group.sensors.count > 1 {
                         Text("Punto más caliente \(group.hottest.degrees)").font(.caption).foregroundStyle(.secondary)
                     }
@@ -128,7 +143,7 @@ private struct TemperaturesView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) {
                     ForEach(group.sensors) { sensor in
                         HStack(spacing: 4) {
-                            Circle().fill(infrared(sensor.temp)).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Circle().fill(infrared(sensor.temp, light: colorScheme == .light)).frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(sensor.id).foregroundStyle(.secondary)
                             Text(sensor.temp.degrees)
                         }
