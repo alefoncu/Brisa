@@ -30,6 +30,8 @@ extension Reason {
         case .saving: "Ahorrando batería: el ventilador justo."
         case .performance: "Trabajo exigente: enfría antes para no perder rendimiento."
         case .idle: "En calma: macOS puede parar el ventilador."
+        case .easing: "Bajando el ventilador poco a poco."
+        case .away: "No estás delante: enfría con más ganas."
         case .hotSpot: "Un punto del chip está muy caliente: más aire."
         case .sustained: "El calor no baja: añade aire poco a poco."
         case .throttling: "macOS está frenando por calor: más aire."

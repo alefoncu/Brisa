@@ -19,7 +19,7 @@ struct BrisaApp: App {
 
 /// Icono de la barra de menús hecho con AppKit: `MenuBarExtra` se redibujaba en bucle (~5 % de CPU).
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     let monitor = Monitor()
     private var item: NSStatusItem?
     private let popover = NSPopover()
@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.item = item
 
         popover.behavior = .transient
+        popover.delegate = self
         // Si la abre el inicio de sesión, se queda en la barra de menús sin mostrar la ventana.
         let event = NSAppleEventManager.shared().currentAppleEvent
         if event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem {
@@ -89,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             popover.contentViewController?.view.window?.makeKey()
         }
     }
+
+    // Al cerrarse se suelta el contenido: oculto no sigue leyendo sensores ni procesos.
+    func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
 
     /// Ventana propia: desde el popover de AppKit no se puede abrir una escena `Settings`.
     func showSettings() {

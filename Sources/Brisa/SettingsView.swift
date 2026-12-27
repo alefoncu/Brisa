@@ -13,7 +13,7 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Abrir al iniciar sesión",
                        isOn: Binding(get: { control.opensAtLogin }, set: { control.setOpensAtLogin($0) }))
-                Toggle("Avisarme si se calienta mucho o Brisa suelta el control", isOn: $monitor.notifies)
+                Toggle("Avisarme de calor, de apps que no paran o si Brisa suelta el control", isOn: $monitor.notifies)
                 if !monitor.notificationStatus.isEmpty {
                     Text(monitor.notificationStatus).foregroundStyle(.secondary)
                 }

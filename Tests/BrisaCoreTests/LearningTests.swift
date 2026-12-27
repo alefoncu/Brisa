@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import BrisaCore
 
@@ -43,15 +44,39 @@ private func trained(cooling: Double = 1.5, samples: Int = 100) -> ThermalModel 
 
 @Test func soloAprendeDeMomentosEstables() {
     var model = ThermalModel(), window = LearningWindow()
-    for t in 0...200 {   // calentándose sin parar
-        window.add(time: Double(t), temp: 40 + Double(t) * 0.2, power: 20, fan: 0.5, into: &model)
+    for t in 0...400 {   // calentándose sin parar
+        window.add(time: Double(t), temp: 40 + Double(t) * 0.1, power: 20, fan: 0.5, into: &model)
     }
     #expect(model.samples == 0)
-    for t in 201...400 {
+    for t in 401...800 {
         let noise = t.isMultiple(of: 2) ? 2.0 : -2.0
         window.add(time: Double(t), temp: 70 + noise, power: 20 + noise, fan: 0.5, into: &model)
     }
     #expect(model.samples >= 2)
+}
+
+@Test func lasVentanasDescartanHuecos() {
+    var model = ThermalModel(), window = LearningWindow()
+    for t in Array(0...100) + Array(200...300) {
+        window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model)
+    }
+    #expect(model.samples == 0)
+    for t in 301...325 { window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model) }
+    #expect(model.samples == 1)
+}
+
+@Test func unTramoViejoNoCuentaNiUnFicheroEstropeadoSeAcepta() throws {
+    var m = ThermalModel()
+    for _ in 0..<20 { m.learn(temp: 85, power: 20, fan: 0.1) }
+    for _ in 0..<20 { m.learn(temp: 55, power: 20, fan: 0.9) }
+    #expect(m.isReady)
+    for _ in 0..<1600 { m.learn(temp: 55, power: 20, fan: 0.9) }
+    #expect(!m.isReady)
+    let copy = try JSONDecoder().decode(ThermalModel.self, from: JSONEncoder().encode(m))
+    #expect(copy == m)
+    #expect(throws: (any Error).self) {
+        try JSONDecoder().decode(ThermalModel.self, from: Data(#"{"table":[],"samples":3}"#.utf8))
+    }
 }
 
 @Test func elAprendizajeNoSaltaLaEmergenciaNiLosLimites() {
@@ -70,16 +95,6 @@ private func trained(cooling: Double = 1.5, samples: Int = 100) -> ThermalModel 
     let fan = FanReading(rpm: 1199, minRPM: 1199, maxRPM: 7199)
     let d = c.decide(Snapshot(cpuAverage: 70, cpuHottest: 75, fan: fan), context: Context(), mode: .smart, at: 0)
     #expect(d.command == .target(rpm: 1199))
-}
-
-@Test func lasVentanasDescartanHuecos() {
-    var model = ThermalModel(), window = LearningWindow()
-    for t in Array(0...50) + Array(100...150) {
-        window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model)
-    }
-    #expect(model.samples == 0)
-    for t in 151...165 { window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model) }
-    #expect(model.samples == 1)
 }
 
 @Test func porEncimaDelObjetivoNuncaBajaElVentilador() {

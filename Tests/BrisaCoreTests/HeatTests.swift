@@ -9,7 +9,10 @@ private func snap(_ average: Double, _ hottest: Double) -> Snapshot {
     var a = HeatMeter(); #expect(a.read(snap(63, 80)) == .good)
     var b = HeatMeter(); #expect(b.read(snap(76, 82)) == .hot)
     var c = HeatMeter(); #expect(c.read(snap(60, 86)) == .hot)
-    var d = HeatMeter(); #expect(d.read(snap(60, 95)) == .veryHot)
+    var d = HeatMeter(); #expect(d.read(snap(60, 100)) == .veryHot)
+    var e = HeatMeter(); #expect(e.read(snap(60, 96)) != .veryHot)
+    for _ in 0..<3 { _ = e.read(snap(60, 96)) }
+    #expect(e.state == .veryHot)
 }
 
 @Test func elEstadoNoParpadea() {
@@ -23,7 +26,7 @@ private func snap(_ average: Double, _ hottest: Double) -> Snapshot {
 
 @Test func muyCalienteSeMantieneHastaBajarDe88() {
     var m = HeatMeter()
-    _ = m.read(snap(70, 96))
+    _ = m.read(snap(70, 101))
     #expect(m.read(snap(70, 90)) == .veryHot)
     #expect(m.read(snap(70, 87)) != .veryHot)
 }

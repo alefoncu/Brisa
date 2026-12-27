@@ -15,6 +15,10 @@ final class FanControl {
     @ObservationIgnored private var wanted = UserDefaults.standard.bool(forKey: "controlWanted")
     /// Al abrir, o si estorbaba Macs Fan Control, se activa en cuanto se pueda.
     @ObservationIgnored private var pending = UserDefaults.standard.bool(forKey: "controlWanted")
+    @ObservationIgnored private var retry = RetryPolicy()
+    @ObservationIgnored private var retryAt = 0.0
+    /// El componente instalado no es el de esta versión de la app.
+    private(set) var outdated = false
     private(set) var active = false    // el componente confirmó que manda Brisa
     private(set) var status = "Manda macOS."
     /// Por qué no manda Brisa aunque se le haya pedido. nil si todo va como se eligió.
@@ -33,6 +37,8 @@ final class FanControl {
     func set(_ on: Bool) {
         wanted = on
         pending = false
+        retry.reset()
+        retryAt = 0
         problem = nil
         UserDefaults.standard.set(on, forKey: "controlWanted")
         on ? start() : stop("Manda macOS.")
@@ -107,11 +113,32 @@ final class FanControl {
         activity = nil
     }
 
+    /// Fallo que puede ser pasajero: se suelta, se reintenta y solo se avisa si no hay manera.
+    private func fail(_ message: String) {
+        guard let next = retry.failed(at: SystemState.monotonicNow()) else { stop(message); return }
+        let tellUser = onUnexpectedStop
+        onUnexpectedStop = nil
+        stop(message)
+        onUnexpectedStop = tellUser
+        pending = wanted
+        retryAt = next
+    }
+
+    /// El instalador deja junto al componente la marca de su versión; la app lleva la suya.
+    private func checkVersion() {
+        let installedMark = try? String(contentsOfFile: "/Library/PrivilegedHelperTools/\(helperServiceName).version", encoding: .utf8)
+        let mine = Bundle.main.url(forResource: "componente", withExtension: "version")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let old = installed && mine != nil && installedMark != mine
+        if outdated != old { outdated = old }
+    }
+
     /// Se llama cada segundo: la orden es también el latido.
     func send(_ decision: Decision?) {
         let exists = FileManager.default.fileExists(atPath: "/Library/PrivilegedHelperTools/\(helperServiceName)")
         if installed != exists { installed = exists }
-        if pending && installed && !otherAppRunning {
+        checkVersion()
+        if pending && installed && !otherAppRunning && SystemState.monotonicNow() >= retryAt {
             pending = false
             start()
         }
@@ -124,7 +151,7 @@ final class FanControl {
 
         let failure: @Sendable (any Error) -> Void = { [weak self] _ in
             Task { @MainActor in
-                if self?.enabled == true { self?.stop("El componente no responde. Manda macOS.") }
+                if self?.enabled == true { self?.fail("El componente no responde. Manda macOS.") }
             }
         }
         guard let proxy = connection.remoteObjectProxyWithErrorHandler(failure) as? BrisaHelperProtocol else { return }
@@ -143,11 +170,12 @@ final class FanControl {
         guard enabled else { return }
         switch result {
         case .ok:
+            retry.succeeded(at: SystemState.monotonicNow())
             active = forcing
             status = forcing ? "Brisa controla el ventilador." : "Ahora manda macOS."
-        case .otherController: stop("Otro programa está controlando el ventilador.")
-        case .noSensors: stop("El componente no puede leer los sensores. Manda macOS.")
-        case .writeFailed: stop("El Mac rechazó la orden. Manda macOS.")
+        case .otherController: fail("Otro programa está controlando el ventilador.")
+        case .noSensors: fail("El componente no puede leer los sensores. Manda macOS.")
+        case .writeFailed: fail("El Mac rechazó la orden. Manda macOS.")
         case .invalid, nil: stop("Orden no válida. Manda macOS.")
         }
     }

@@ -208,7 +208,7 @@ struct ScannerView: View {
                 outlines(&context)
             }
             // Lo que se mueve lo anima Core Animation: la app no gasta CPU por fotograma.
-            MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, chip))), still: reduceMotion)
+            MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, (chip / 4).rounded() * 4))), still: reduceMotion)
                 .accessibilityHidden(true)
             GeometryReader { geo in
                 let k = geo.size.width / Piece.plane.width

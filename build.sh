@@ -30,6 +30,10 @@ RES="$APP/Contents/Resources"
 mkdir -p "$RES"
 cp "$BUILD/release/BrisaHelper" "$RES/local.brisa.helper"
 cp Resources/instalar.sh Resources/desinstalar.sh Resources/local.brisa.helper.plist "$RES/"
+# Huella del código del componente: si cambia, la app pide reinstalarlo.
+cat Sources/BrisaHelper/*.swift Sources/CSMC/*.c Sources/CSMCWrite/*.c Sources/BrisaCore/FanGuard.swift \
+  Sources/BrisaCore/Balance.swift Sources/BrisaCore/Sensors.swift Sources/BrisaCore/HelperProtocol.swift \
+  | shasum -a 256 | cut -c1-16 > "$RES/componente.version"
 # Icono con variantes clara y oscura (Icon Composer). Se regenera con: python3 Resources/icono.py
 xcrun actool Resources/Brisa.icon --compile "$RES" --app-icon Brisa --platform macosx \
   --minimum-deployment-target 26.0 --output-partial-info-plist "$BUILD/icon.plist" --errors --warnings >/dev/null

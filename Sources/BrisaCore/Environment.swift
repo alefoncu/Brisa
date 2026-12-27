@@ -1,4 +1,5 @@
 import CoreAudio
+import CoreGraphics
 import Darwin
 import Foundation
 import IOKit
@@ -27,20 +28,39 @@ public struct LoadMeter {
 }
 
 public enum SystemState {
-    /// ¿Hay alguna app usando el micrófono? No abre el micro ni pide permiso.
+    /// Segundos desde el arranque **contando el reposo**: así un despertar se ve como un hueco y
+    /// se olvida lo de antes. `systemUptime` se para con el Mac dormido y no sirve.
+    public static func monotonicNow() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
+    }
+
+    /// ¿Hay alguna app usando un micrófono, sea el que sea? No abre el micro ni pide permiso.
     public static func microphoneInUse() -> Bool {
-        var device = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return false }
-        address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
-        var running: UInt32 = 0
-        size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr else { return false }
-        return running != 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return false }
+        var devices = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &devices) == noErr else { return false }
+        return devices.contains { device in
+            var input = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain)
+            var streams = UInt32(0)
+            guard AudioObjectGetPropertyDataSize(device, &input, 0, nil, &streams) == noErr, streams > 0 else { return false }
+            // En el ámbito de entrada: unos auriculares solo sonando música no son una llamada.
+            var running = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain)
+            var on: UInt32 = 0
+            var length = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(device, &running, 0, nil, &length, &on) == noErr && on != 0
+        }
     }
 
     public static func isCharging() -> Bool {
@@ -80,6 +100,18 @@ public enum SystemState {
         return highest
     }
 
+    /// Pantalla bloqueada o apagada. No basta con no tocar nada: se puede estar viendo un vídeo.
+    public static func isAway() -> Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool == true || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    }
+
+    /// Segundos sin tocar teclado ni ratón. No necesita permisos: no dice qué se ha pulsado.
+    public static func idleSeconds() -> Double {
+        guard let any = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
+    }
+
     public static func isNight(_ date: Date = Date()) -> Bool {
         let hour = Calendar.current.component(.hour, from: date)
         return hour >= 23 || hour < 8
@@ -93,6 +125,8 @@ public struct ProcessUsage: Sendable, Identifiable, Equatable {
     public var count = 1
     /// Ruta del `.app` al que pertenecen, si son de una app.
     public var appPath: String?
+    /// Parte del sistema: no es algo que el usuario pueda o deba cerrar.
+    public var isSystem = false
     public var id: String { name }
 
     public static func top(_ limit: Int = 3) -> [ProcessUsage] {
@@ -129,7 +163,8 @@ public struct ProcessUsage: Sendable, Identifiable, Equatable {
                 p.count += 1
                 total[name] = p
             } else {
-                total[name] = ProcessUsage(name: name, cpu: cpu, appPath: appPath)
+                let system = ["/usr/libexec/", "/usr/sbin/", "/System/Library/"].contains { command.hasPrefix($0) }
+                total[name] = ProcessUsage(name: name, cpu: cpu, appPath: appPath, isSystem: system)
             }
         }
         return total.values

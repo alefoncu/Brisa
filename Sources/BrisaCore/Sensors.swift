@@ -18,10 +18,11 @@ public struct Snapshot: Sendable, Equatable {
     public var gpuHottest: Double?
     public var fan: FanReading?
     public var power: Double?   // vatios que gasta el Mac entero
+    public var skin: Double?    // el sensor de carcasa más fresco
     public init(cpuAverage: Double, cpuHottest: Double, gpu: Double? = nil, gpuHottest: Double? = nil,
-                battery: Double? = nil, fan: FanReading? = nil, power: Double? = nil) {
+                battery: Double? = nil, fan: FanReading? = nil, power: Double? = nil, skin: Double? = nil) {
         self.cpuAverage = cpuAverage; self.cpuHottest = cpuHottest; self.gpu = gpu
-        self.gpuHottest = gpuHottest; self.battery = battery; self.fan = fan; self.power = power
+        self.gpuHottest = gpuHottest; self.battery = battery; self.fan = fan; self.power = power; self.skin = skin
     }
     /// El punto más caliente del chip, sea del procesador o de la gráfica.
     public var hottest: Double { max(cpuHottest, gpuHottest ?? 0) }
@@ -81,7 +82,7 @@ public final class SensorReader {
         var name = [CChar](repeating: 0, count: 5)
         for index in 0..<smc_key_count() where smc_key_at(index, &name) {
             let key = String(decoding: name.prefix(4).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            if key.hasPrefix("Tp") { cpuKeys.append(key) }
+            if SensorGroup.part(of: key) == .cpu { cpuKeys.append(key) }
             if key.hasPrefix("Tg") { gpuKeys.append(key) }
             if SensorGroup.part(of: key) != nil { partKeys.append(key) }
         }
@@ -117,7 +118,8 @@ public final class SensorReader {
             gpuHottest: gpu.max(),
             battery: value("TB0T"),
             fan: fan,
-            power: value("PSTR").flatMap { $0 > 0 && $0 < 250 ? $0 : nil }
+            power: value("PSTR").flatMap { $0 > 0 && $0 < 250 ? $0 : nil },
+            skin: ["Ts1P", "TsOP"].compactMap(value).filter { $0 > 5 && $0 < 60 }.min()
         )
     }
 }

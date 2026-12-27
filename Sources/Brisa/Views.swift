@@ -128,7 +128,7 @@ struct HourChart: View {
                 Text("Última hora").font(.headline)
                 Spacer()
                 if let peak = monitor.lastHourPeak {
-                    Text("máximo \(peak.degrees)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    Text("punto más caliente \(peak.degrees)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
             Chart {
@@ -194,7 +194,13 @@ struct Notice: View {
                 Text(problem)
                 Button("Reintentar") { monitor.select(monitor.mode) }
             }
-        } else if monitor.heat != .good, let cause = monitor.processes.first {
+        } else if control.outdated {
+            box(.secondary) {
+                Text("El componente del ventilador es de una versión anterior. Reinstálalo: macOS pedirá tu contraseña.")
+                Button("Reinstalar…") { control.install() }
+                if !control.installResult.isEmpty { Text(control.installResult) }
+            }
+        } else if monitor.heat != .good, let cause = monitor.processes.first(where: { $0.cpu >= 100 && !$0.isSystem }) {
             box(monitor.heat.color) { Text("Lo provoca **\(cause.name)**") }
         }
     }

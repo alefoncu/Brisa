@@ -82,12 +82,17 @@ Potencia no ahorra ni suelta.
 
 ## Aprendizaje y ajustes
 
-- Cuando la temperatura lleva un minuto estable, Brisa apunta cuántos grados por vatio deja cada
+- Cuando la temperatura lleva dos minutos estable, Brisa apunta cuántos grados por vatio deja cada
   velocidad del ventilador. Con dos velocidades bien conocidas, corrige la curva del modo Auto según
   los vatios que gasta el Mac, antes de que suban los grados. Siempre dentro de un margen
   (−15 % / +25 %) y sin tocar las protecciones.
 - Si una app lleva un cuarto de hora cargando el procesador y eso calienta el Mac, avisa (con los
-  avisos activados).
+  avisos activados). No avisa de la que tienes delante, ni durante una llamada, ni de procesos del sistema.
+- La temperatura de alrededor se estima con los sensores de la carcasa: es una aproximación.
+- Con la pantalla bloqueada o apagada, de día y enchufado, el modo Auto adelanta la curva 4°. Una app
+  atascada se avisa a los 10 minutos si llevas 5 sin tocar el Mac.
+- `registro.jsonl`, en la carpeta de datos, guarda una línea por minuto con lo que Brisa vio y decidió
+  (como mucho unos dos meses, para poder ajustar sus reglas).
 - Los avisos, el arranque al iniciar sesión y la curva del modo activo están en «Ajustes» (⌘,).
 - Datos en `~/Library/Application Support/Brisa`; no salen del Mac.
 - El icono se genera con `python3 Resources/icono.py`.
@@ -99,6 +104,8 @@ Viven en el componente (`Sources/BrisaCore/FanGuard.swift`), así que valen aunq
 - Sin órdenes durante 5 s (app cerrada, colgada o Mac en reposo): vuelve a macOS.
 - Con un punto (procesador o gráfica) a 100 °C, o a 95 °C durante 3 s, manda el máximo, pida lo que pida la app, hasta bajar de 88 °C.
 - Si al activarse otro programa ya controla el ventilador, no lo toca. Si se abre Macs Fan Control, suelta.
+- Un fallo pasajero (una lectura perdida, el componente reiniciándose) se reintenta solo tres veces.
+- Si el componente instalado es de otra versión, la app pide reinstalarlo.
 - Ya con el mando, corrige los cambios de macOS 20 veces por segundo para que el motor no se pare.
 - Al pararse, o al arrancar tras un cierre brusco, devuelve el mando.
 - Solo acepta conexiones de Brisa firmada por el mismo equipo de desarrollo.

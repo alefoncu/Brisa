@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import BrisaCore
 
@@ -144,11 +145,152 @@ private let working = Context(cpuLoad: 0.8)
 @Test func detectaUnaAppAtascada() {
     var d = RunawayDetector()
     let stuck = [ProcessUsage(name: "Chrome", cpu: 100), ProcessUsage(name: "kernel_task", cpu: 200)]
-    var found: Runaway?
+    var found: [Runaway] = []
     for t in stride(from: 0.0, through: 890, by: 5) { found = d.update(stuck, at: t) }
-    #expect(found == nil)
+    #expect(found.isEmpty)
     _ = d.update([], at: 895)                                  // una pausa corta no reinicia
     for t in stride(from: 900.0, through: 960, by: 5) { found = d.update(stuck, at: t) }
-    #expect(found == Runaway(name: "Chrome", minutes: 16))
-    #expect(d.update(stuck, at: 5000) == nil)                  // tras un reposo, de cero
+    #expect(found == [Runaway(name: "Chrome", minutes: 16)])
+    #expect(d.update(stuck, at: 5000).isEmpty)                  // tras un reposo, de cero
+}
+
+@Test func sinNadieDelanteEnfriaAntesSalvoDeNocheOConBateria() {
+    func speed(_ context: Context) -> Double {
+        var c = Controller()
+        return rpm(run(&c, snap(68, hot: 75), 0...40, context))
+    }
+    let here = speed(Context())
+    #expect(speed(Context(away: true)) > here)
+    #expect(speed(Context(isNight: true, away: true)) == speed(Context(isNight: true)))
+    let battery = Context(onBattery: true, batteryLevel: 0.8)
+    var away = battery
+    away.away = true
+    #expect(speed(away) == speed(battery))
+}
+
+@Test func elAmbienteBajaDeprisaYSubeDespacio() {
+    var a = AmbientMeter(last: 25), b = AmbientMeter(last: 25)
+    var down = 0.0, up = 0.0
+    for _ in 0..<600 { down = a.read(20, dt: 1); up = b.read(30, dt: 1) }
+    #expect(25 - down > 2 && up - 25 < 1)
+    var empty = AmbientMeter()
+    #expect(empty.read(nil, dt: 1) == ThermalModel.ambient)
+    #expect(empty.read(50, dt: 1) == 35)
+}
+
+@Test func elRegistroResumeUnMinutoYNoCreceSinFin() throws {
+    var log = DecisionLog(), c = Controller()
+    let s = snap(70, hot: 80)
+    for t in 0..<10 {
+        let d = c.decide(s, context: Context(), mode: .smart, at: Double(t))
+        log.add(s, context: Context(), decision: d, mode: .smart, active: true, learned: false)
+    }
+    let flushed = log.flush(at: Date(timeIntervalSince1970: 0))
+    let entry = try #require(flushed)
+    #expect(entry.temp == 70 && entry.asked != nil && entry.mode == "smart" && log.count == 0)
+
+    let url = FileManager.default.temporaryDirectory.appending(path: "brisa-\(UUID().uuidString).jsonl")
+    let old = URL(fileURLWithPath: url.deletingPathExtension().path + "-anterior.jsonl")
+    defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: old) }
+    for _ in 0..<3 { DecisionLog.append(entry, to: url, maxBytes: 300) }
+    #expect(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").count == 1)
+    #expect(try String(contentsOf: old, encoding: .utf8).split(separator: "\n").count == 2)
+}
+
+/// Lazo cerrado sencillo: con carga constante, lo aprendido no puede hacer subir y bajar el ventilador.
+@Test(arguments: [8.0, 10, 14, 18, 23]) func loAprendidoNoHaceOscilar(watts: Double) {
+    var model = ThermalModel()
+    for i in 0..<100 {
+        let fan = Double(i % 5) / 4
+        model.learn(temp: 25 + 20 * (3 - 1.5 * fan), power: 20, fan: fan)
+    }
+    var c = Controller()
+    c.model = model
+    var temp = 50.0, speed = 1199.0, tail: [Double] = []
+    for t in 0..<1200 {
+        let s = Snapshot(cpuAverage: temp, cpuHottest: temp + 8,
+                         fan: FanReading(rpm: speed, minRPM: 1199, maxRPM: 7199), power: watts)
+        let d = c.decide(s, context: Context(), mode: .smart, at: Double(t))
+        if case .target(let v) = d.command { speed = v } else { speed = 1199 }
+        temp += (25 + watts * (3 - 1.5 * (speed - 1199) / 6000) - temp) / 60
+        if t > 800 { tail.append(speed) }
+    }
+    #expect(tail.max()! - tail.min()! <= 500)
+}
+
+@Test func loAprendidoNoPideAireCuandoSobra() {
+    var model = ThermalModel()
+    for i in 0..<100 {
+        let fan = 0.4 + Double(i % 3) * 0.2
+        model.learn(temp: 25 + 20 * (3 - 1.5 * fan), power: 20, fan: fan)
+    }
+    var plain = Controller(), learned = Controller()
+    learned.model = model
+    func speed(_ c: inout Controller) -> Double {
+        var last = 0.0
+        for t in 0...60 {
+            let s = Snapshot(cpuAverage: 58, cpuHottest: 70, fan: FanReading(rpm: 1199, minRPM: 1199, maxRPM: 7199), power: 8)
+            if case .target(let v) = c.decide(s, context: Context(), mode: .smart, at: Double(t)).command { last = v }
+        }
+        return last
+    }
+    #expect(speed(&learned) <= speed(&plain))
+}
+
+@Test func calentandoseNoSeFrenaPorOlvidarLoAprendido() {
+    var model = ThermalModel()
+    for i in 0..<100 {
+        let fan = Double(i % 5) / 4
+        model.learn(temp: 25 + 20 * (3.4 - 1.5 * fan), power: 20, fan: fan)
+    }
+    var c = Controller()
+    c.model = model
+    var speeds: [Double] = []
+    for t in 0...80 {
+        let temp = 60 + Double(t) * 0.25
+        let s = Snapshot(cpuAverage: temp, cpuHottest: temp + 8, fan: FanReading(rpm: speeds.last ?? 1199, minRPM: 1199, maxRPM: 7199), power: 25)
+        if case .target(let v) = c.decide(s, context: Context(), mode: .smart, at: Double(t)).command { speeds.append(v) }
+    }
+    #expect(zip(speeds, speeds.dropFirst()).allSatisfy { $1 >= $0 - 1 })
+}
+
+@Test func unaAppLargaNoTapaALaAtascadaYLoDelSistemaNoCuenta() {
+    var d = RunawayDetector()
+    var found: [Runaway] = []
+    let both = [ProcessUsage(name: "Juego", cpu: 300), ProcessUsage(name: "Atascada", cpu: 100),
+                ProcessUsage(name: "mds_stores", cpu: 200, isSystem: true)]
+    for t in stride(from: 0.0, through: 1000, by: 5) { found = d.update(both, at: t) }
+    #expect(Set(found.map(\.name)) == ["Juego", "Atascada"])
+}
+
+@Test func potenciaNuncaPideMenosQueAutoConAvisoDeCalor() {
+    for temp in stride(from: 45.0, through: 85, by: 5) {
+        var a = Controller(), b = Controller()
+        let context = Context(pressure: .fair, gpuLoad: 0.9)
+        #expect(rpm(run(&b, snap(temp, hot: temp + 8), 0...90, context, .power)) >= rpm(run(&a, snap(temp, hot: temp + 8), 0...90, context)) - 250)   // la franja muerta
+    }
+}
+
+@Test func elCambioDeModoSeNotaEnseguida() {
+    var c = Controller()
+    let high = rpm(run(&c, snap(60, hot: 70), 0...30, Context(), .power))
+    #expect(rpm(run(&c, snap(60, hot: 70), 31...34, Context(), .quiet)) < high - 1000)
+}
+
+@Test func unFalloPasajeroSeReintentaYUnoRepetidoNo() {
+    var r = RetryPolicy()
+    let tries = [0.0, 5, 20, 90].map { r.failed(at: $0) }
+    #expect(tries == [2, 15, 80, nil])
+    r.succeeded(at: 100); r.succeeded(at: 131)
+    let again = r.failed(at: 200)
+    #expect(again == 202)
+}
+
+@Test func unVentiladorQueNoRespondeSeAvisaUnaVez() {
+    var d = StallDetector()
+    var warnings = 0
+    for t in 0..<100 where d.update(asked: 6000, actual: 1200, at: Double(t)) { warnings += 1 }
+    #expect(warnings == 1)
+    let released = d.update(asked: nil, actual: 0, at: 101)
+    #expect(!released)
 }

@@ -1,3 +1,4 @@
+import AppKit
 import BrisaCore
 import Foundation
 import Observation
@@ -33,7 +34,7 @@ final class Monitor {
     private(set) var decision: Decision?
     private(set) var heat = Heat.good
     private(set) var minutes: [Minute] = Store.load([Minute].self, "history.json") ?? []
-    private(set) var model = Store.load(ThermalModel.self, "model.json") ?? ThermalModel()
+    private(set) var model = Monitor.loadModel()
     private(set) var processes: [ProcessUsage] = []
     private(set) var context = Context()
 
@@ -60,11 +61,17 @@ final class Monitor {
     @ObservationIgnored private var load = LoadMeter()
     @ObservationIgnored private var window = LearningWindow()
     @ObservationIgnored private var runaway = RunawayDetector()
+    @ObservationIgnored private var log = DecisionLog()
+    // Lo estimado hace más de seis horas no sirve: la habitación ha podido cambiar.
+    @ObservationIgnored private var ambient = AmbientMeter(
+        last: Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: "ambientDate") < 21_600
+            ? UserDefaults.standard.object(forKey: "ambient") as? Double : nil)
     @ObservationIgnored private var runawayWarnings: [String: Double] = [:]
     @ObservationIgnored private var bucket: [Snapshot] = []
     @ObservationIgnored private var bucketEnd = Date()
     @ObservationIgnored private var lastSample = 0.0
-    @ObservationIgnored private var lastHotWarning = -1000.0
+    @ObservationIgnored private var warnedHot = false
+    @ObservationIgnored private var stall = StallDetector()
     @ObservationIgnored private var ticks = 0
     @ObservationIgnored private var timer: Task<Void, Never>?
 
@@ -79,7 +86,7 @@ final class Monitor {
         }
     }
 
-    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var now: Double { SystemState.monotonicNow() }
 
     func curve(for mode: Mode) -> Curve? { curves[mode] ?? mode.defaultCurve }
 
@@ -88,6 +95,16 @@ final class Monitor {
         let raw = Dictionary(uniqueKeysWithValues: curves.map { ($0.key.rawValue, $0.value) })
         UserDefaults.standard.set(try? JSONEncoder().encode(raw), forKey: "curves")
         apply()
+    }
+
+    /// Si el fichero no se entiende, se guarda aparte antes de empezar de cero.
+    private static func loadModel() -> ThermalModel {
+        if let model = Store.load(ThermalModel.self, "model.json") { return model }
+        let file = Store.folder.appending(path: "model.json")
+        let backup = Store.folder.appending(path: "model-anterior.json")
+        try? FileManager.default.removeItem(at: backup)
+        try? FileManager.default.moveItem(at: file, to: backup)
+        return ThermalModel()
     }
 
     private static func loadCurves() -> [Mode: Curve] {
@@ -113,16 +130,21 @@ final class Monitor {
                           isNight: SystemState.isNight(), isCharging: SystemState.isCharging(),
                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                           pressure: ProcessInfo.processInfo.thermalState,
-                          gpuLoad: SystemState.gpuLoad(), onBattery: battery.onBattery, batteryLevel: battery.level)
+                          gpuLoad: SystemState.gpuLoad(), onBattery: battery.onBattery, batteryLevel: battery.level,
+                          away: SystemState.isAway(),
+                          ambient: ambient.read(snapshot?.skin, dt: now - lastSample, watts: snapshot?.power))
         if let s = snapshot {
             if now - lastSample > 5 { saveMinute() }   // lo anterior al reposo también cuenta
             let new = heatMeter.read(s, dt: now - lastSample)
             if heat != new { heat = new }
             learn(s)
             record(s)
-            if heat == .veryHot, now - lastHotWarning > 600 {
-                lastHotWarning = now
-                notify("Tu Mac está muy caliente", "Hay un punto a \(s.hottest.degrees).")
+            // Un aviso por episodio, y solo si dura: se rearma al volver a «Todo bien».
+            if heat == .good { warnedHot = false }
+            if !warnedHot, heatMeter.veryHotSeconds >= 60 {
+                warnedHot = true
+                let cause = processes.first { $0.cpu >= 100 && !$0.isSystem }.map { " Lo que más trabaja: \($0.name)." } ?? ""
+                notify("Tu Mac está muy caliente", "Lleva un minuto con un punto a \(s.hottest.degrees).\(cause)")
             }
         }
         lastSample = now
@@ -136,25 +158,45 @@ final class Monitor {
         ticks += 1
         tick()
         control.send(decision)
+        if let rpm = snapshot?.fan?.rpm {
+            var asked: Double?
+            if control.active, case .target(let target) = decision?.command { asked = target }
+            if stall.update(asked: asked, actual: rpm, at: now) {
+                notify("El ventilador no responde", "Brisa pide más aire del que da. Revisa que las rejillas estén libres.")
+            }
+        }
+        if let s = snapshot, let d = decision {
+            log.add(s, context: context, decision: d, mode: mode, active: control.active,
+                    learned: usesLearning && model.isReady)
+            if log.count >= 60 { saveLog() }
+        }
         onSample?()
     }
 
-    /// Avisa de una app atascada, solo si el Mac lo está pagando en calor o en ruido.
+    /// Avisa de una app que no para, solo si el Mac lo está pagando en calor o en ruido. Nunca de la
+    /// que se está usando delante, ni durante una llamada: eso es trabajo, no un atasco.
     private func watch(_ top: [ProcessUsage]) {
-        guard let found = runaway.update(top, at: now), let s = snapshot else { return }
+        let away = context.away || (!context.inCall && SystemState.idleSeconds() > 300)
+        let wait = away ? RunawayDetector.awayDuration : RunawayDetector.duration
+        let found = runaway.update(top, at: now, duration: wait)
+        guard notifies, !context.inCall, let s = snapshot else { return }
         let noisy = s.fan.map { $0.rpm > $0.minRPM + 300 } ?? false
-        guard noisy || heat != .good, now - (runawayWarnings[found.name] ?? -.infinity) > 21_600 else { return }
-        runawayWarnings[found.name] = now
-        notify("\(found.name) no para de trabajar",
-               "Lleva \(found.minutes) min cargando el procesador y calienta el Mac. Si no lo esperabas, ciérralo.")
+        let front = away ? nil : NSWorkspace.shared.frontmostApplication?.bundleURL?.deletingPathExtension().lastPathComponent
+        guard noisy || heat != .good,
+              let app = found.first(where: { $0.name != front && now - (runawayWarnings[$0.name] ?? -.infinity) > 21_600 })
+        else { return }
+        runawayWarnings[app.name] = now
+        notify("\(app.name) lleva \(app.minutes) min trabajando",
+               "Está calentando el Mac. Si no lo esperabas, échale un vistazo.")
     }
 
     private func learn(_ s: Snapshot) {
         // Con el ventilador parado enfría otra física: no se mezcla.
-        guard let fan = s.fan, fan.maxRPM > fan.minRPM, fan.rpm >= 100, let power = s.power else { return }
+        guard let fan = s.fan, fan.maxRPM > fan.minRPM, fan.rpm >= 100, let power = s.power,
+              !context.isCharging, context.pressure == .nominal else { return }
         let fraction = min(1, max(0, (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM)))
         let before = model.samples
-        window.add(time: now, temp: s.chip, power: power, fan: fraction, into: &model)
+        window.add(time: now, temp: s.chip, power: power, fan: fraction, ambient: context.ambient, into: &model)
         if model.samples != before { Store.save(model, "model.json") }
     }
 
@@ -166,6 +208,7 @@ final class Monitor {
 
     /// Guarda lo acumulado aunque no llegue al minuto (reposo o cierre), para no dejar huecos.
     func saveMinute() {
+        saveLog()
         if model.samples > 0 { Store.save(model, "model.json") }
         guard bucket.count >= 5 else { bucket = []; return }
         let n = Double(bucket.count)
@@ -176,6 +219,17 @@ final class Monitor {
         bucket = []
         minutes.removeAll { $0.date < Date().addingTimeInterval(-86_400) }
         Store.save(minutes, "history.json")
+    }
+
+    /// Una línea por minuto en `registro.jsonl`, y de paso se recuerda el ambiente estimado.
+    private func saveLog() {
+        if let value = ambient.value {
+            UserDefaults.standard.set(value, forKey: "ambient")
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "ambientDate")
+        }
+        if let entry = log.flush(at: Date()) {
+            DecisionLog.append(entry, to: Store.folder.appending(path: "registro.jsonl"))
+        }
     }
 
     private func askToNotify() {
