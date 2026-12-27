@@ -6,7 +6,7 @@ struct BrisaApp: App {
 
     var body: some Scene {
         Window("Brisa", id: "main") {
-            MainView().environment(delegate.monitor)
+            MainView().environment(delegate.monitor).environment(delegate.windowScreen)
         }
         .windowResizability(.contentSize)
         .commands {
@@ -21,6 +21,9 @@ struct BrisaApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     let monitor = Monitor()
+    let windowScreen = Screen()
+    private let popoverScreen = Screen()
+    private var touchBar: TouchBarController?
     private var item: NSStatusItem?
     private let popover = NSPopover()
     private var settingsWindow: NSWindow?
@@ -42,9 +45,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         } else {
             NSApp.activate()   // sin icono en el Dock, la ventana podría quedar detrás
         }
-        monitor.onSample = { [weak self] in self?.updateTitle() }
+        setUpTouchBar()
+        monitor.onSample = { [weak self] in
+            self?.updateTitle()
+            // En segundo plano la Touch Bar no es de Brisa: no se toca.
+            if NSApp.isActive { self?.touchBar?.refresh() }
+        }
         updateTitle()
     }
+
+    /// Vale para toda la app: ventana, popover y Ajustes.
+    private func setUpTouchBar() {
+        let controller = TouchBarController(monitor: monitor, screen: { [unowned self] in
+            popover.isShown ? popoverScreen : windowScreen
+        }, show: { [unowned self] detail in
+            if popover.isShown {
+                popoverScreen.detail = detail
+            } else {
+                windowScreen.detail = detail
+                NSWorkspace.shared.open(Bundle.main.bundleURL)   // por si la ventana está cerrada
+            }
+        })
+        windowScreen.onChange = { [weak controller] in controller?.refresh() }
+        popoverScreen.onChange = { [weak controller] in controller?.refresh() }
+        NSApp.touchBar = controller.bar
+        touchBar = controller
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { touchBar?.refresh() }
 
     private func updateTitle() {
         let temperature = monitor.snapshot?.cpuAverage.degrees ?? "—"
@@ -82,17 +110,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             }, settings: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.showSettings()
-            }).environment(monitor))
+            }).environment(monitor).environment(popoverScreen))
             // El desglose es más alto que el resumen: el popover sigue al contenido.
             content.sizingOptions = .preferredContentSize
             popover.contentViewController = content
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
+            NSApp.activate()   // la Touch Bar es de la app que está en primer plano
+            touchBar?.refresh()
         }
     }
 
     // Al cerrarse se suelta el contenido: oculto no sigue leyendo sensores ni procesos.
-    func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
+        popoverScreen.detail = nil
+        touchBar?.refresh()
+    }
 
     /// Ventana propia: desde el popover de AppKit no se puede abrir una escena `Settings`.
     func showSettings() {

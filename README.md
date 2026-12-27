@@ -30,6 +30,12 @@ Los tres datos se pueden pulsar:
 | Ventilador | Escáner térmico: el Mac por dentro (esquema orientativo) con el aire en movimiento |
 | Procesador | Las apps y tareas que más lo cargan |
 
+## Touch Bar
+
+Con Brisa en primer plano (ventana, popover o Ajustes), la Touch Bar muestra temperatura y estado,
+los cuatro modos, las rpm y la carga. Los datos abren su desglose (con «Atrás» para volver) y, si
+falta el componente o algo falla, aparece el botón para arreglarlo.
+
 ## Requisitos
 
 - Mac con Apple Silicon y ventilador (probado solo en MacBook Pro M2, macOS 27).

@@ -219,17 +219,17 @@ struct MainView: View {
     @Environment(Monitor.self) private var monitor
     /// Con la ventana cerrada, tapada del todo o la pantalla bloqueada no se dibuja nada que dependa de los sensores.
     @State private var onScreen = true
-    @State private var detail: Detail?
+    @Environment(Screen.self) private var screen
 
     var body: some View {
         ScrollView {
-            if onScreen, let shown = detail {
-                DetailView(detail: shown) { detail = nil }
+            if onScreen, let shown = screen.detail {
+                DetailView(detail: shown) { screen.detail = nil }
                     .padding(20)
             } else if onScreen {
                 VStack(spacing: 16) {
                     StatusHeader(large: true)
-                    Readings(detail: $detail)
+                    Readings(detail: Bindable(screen).detail)
                     ModePicker()
                     Notice()
                     HourChart()
@@ -247,7 +247,7 @@ struct MainView: View {
             }
         }
         // El escáner necesita sitio: la ventana se ensancha mientras está abierto.
-        .frame(width: detail == .scanner ? 560 : 420, height: 720)
+        .frame(width: screen.detail == .scanner ? 560 : 420, height: 720)
         .background(Glow())
         .task {
             // Si se abre con la pantalla bloqueada no llega ningún aviso: se comprueba al empezar.
@@ -266,13 +266,13 @@ struct MainView: View {
 struct MenuView: View {
     var open: () -> Void
     var settings: () -> Void
-    @State private var detail: Detail?
+    @Environment(Screen.self) private var screen
 
     var body: some View {
         Group {
-            if let shown = detail {
+            if let shown = screen.detail {
                 ScrollView {
-                    DetailView(detail: shown, compact: true) { detail = nil }.padding(16)
+                    DetailView(detail: shown, compact: true) { screen.detail = nil }.padding(16)
                 }
                 .frame(width: 360, height: 560)
                 .background(Glow())
@@ -285,7 +285,7 @@ struct MenuView: View {
     private var summary: some View {
         VStack(spacing: 14) {
             StatusHeader()
-            Readings(detail: $detail)
+            Readings(detail: Bindable(screen).detail)
             Notice()
             ModePicker()
             Divider()
