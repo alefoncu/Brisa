@@ -1,7 +1,7 @@
 import AppKit
 
-/// Lo que se ve en la barra de menús: la temperatura arriba y la fuerza del ventilador debajo.
-/// Es una imagen plantilla: macOS la pinta en claro u oscuro según la barra.
+/// Lo que se ve en la barra de menús: la temperatura arriba y la fuerza del ventilador debajo,
+/// con un triángulo a la izquierda cuando hay que mirar.
 enum MenuBarImage {
     static let segments = 5
 
@@ -12,29 +12,46 @@ enum MenuBarImage {
         return 1 + Int((fraction * Double(segments - 1)).rounded())
     }
 
-    static func make(temperature: String, level: Int, alert: Bool = false) -> NSImage {
-        let text = NSAttributedString(string: temperature, attributes: [
+    /// A partir del 95 % del recorrido el motor real ya está al máximo.
+    static func isMaxed(rpm: Double, min low: Double, max high: Double) -> Bool {
+        high > low && rpm >= low + 0.95 * (high - low)
+    }
+
+    /// Normalmente es una imagen plantilla (macOS la pinta en claro u oscuro). Con el ventilador
+    /// al máximo lleva color, y el texto toma el de la barra.
+    static func make(temperature: String, level: Int, maxed: Bool = false, alert: Bool = false) -> NSImage {
+        let ink: NSColor = maxed ? .labelColor : .black
+        let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.black])
+            .foregroundColor: ink]
+        let textSize = (temperature as NSString).size(withAttributes: attributes)
         let bar = 3.5, gap = 1.5
         let meter = Double(segments) * bar + Double(segments - 1) * gap
-        let mark = alert ? NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil) : nil
-        let width = max(ceil(text.size().width), meter)
-        let image = NSImage(size: NSSize(width: width, height: 20), flipped: false) { _ in
-            text.draw(at: NSPoint(x: (width - text.size().width) / 2, y: 5.5))
-            if let mark {
-                let h = 7.0, w = h * mark.size.width / mark.size.height
-                mark.draw(in: NSRect(x: (width - w) / 2, y: 0, width: w, height: h))
-                return true
+        let column = max(ceil(textSize.width), meter)
+        let warning = maxed || alert
+            ? NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)
+                    .applying(.init(paletteColors: maxed ? [.white, .systemRed] : [.white, .black])))
+            : nil
+        // La plantilla solo entiende de transparencia: el signo del triángulo se recorta.
+        let mark = maxed ? warning : NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        let lead = warning == nil ? 0 : ceil(mark?.size.width ?? 0) + 3
+
+        let image = NSImage(size: NSSize(width: lead + column, height: 20), flipped: false) { _ in
+            if warning != nil, let mark {
+                mark.draw(in: NSRect(x: 0, y: (20 - mark.size.height) / 2, width: mark.size.width, height: mark.size.height))
             }
+            (temperature as NSString).draw(at: NSPoint(x: lead + (column - textSize.width) / 2, y: 5.5), withAttributes: attributes)
             for i in 0..<segments {
-                NSColor.black.withAlphaComponent(i < level ? 1 : 0.28).setFill()
-                let rect = NSRect(x: (width - meter) / 2 + Double(i) * (bar + gap), y: 1.5, width: bar, height: 3.5)
+                let lit: NSColor = maxed ? .systemRed : ink
+                (i < level ? lit : ink.withAlphaComponent(0.28)).setFill()
+                let rect = NSRect(x: lead + (column - meter) / 2 + Double(i) * (bar + gap), y: 1.5, width: bar, height: 3.5)
                 NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = !maxed
         return image
     }
 }

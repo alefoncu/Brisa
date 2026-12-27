@@ -42,7 +42,7 @@ struct SettingsView: View {
 
     private var learning: String {
         let model = monitor.model
-        if model.coefficients != nil { return monitor.usesLearning ? "En uso en modo Auto" : "Listo, sin usar" }
+        if model.isReady { return monitor.usesLearning ? "En uso en modo Auto" : "Listo, sin usar" }
         if model.progress < 1 { return "Recogiendo datos: \(Int(model.progress * 100)) %" }
         return "Los datos aún no bastan, no se usan"
     }

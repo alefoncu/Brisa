@@ -124,3 +124,31 @@ private let working = Context(cpuLoad: 0.8)
     #expect(c.decide(snap(70, hot: 96), context: Context(), mode: .smart, at: 21).reason != .emergency)
     #expect(run(&c, snap(70, hot: 96), 22...25).reason == .emergency)
 }
+
+@Test func elRuidoNoSeConfundeConUnaSubida() {
+    let noise = [0.0, 3, -2, 1, -3, 2, 0, -1, 3, -2, 2]
+    let flat = noise.enumerated().map { (time: Double($0.offset), temp: 70 + $0.element) }
+    let ramp = noise.enumerated().map { (time: Double($0.offset), temp: 70 + Double($0.offset) + $0.element / 4) }
+    #expect(Controller.certainRise(flat) == 0)
+    #expect(Controller.certainRise(ramp) > 0.7)
+}
+
+@Test func laMediaDeLaGraficaTambienCuenta() {
+    var a = Controller(), b = Controller()
+    let cool = snap(55, hot: 80, gpu: 80)
+    var heavy = cool
+    heavy.gpu = 78
+    #expect(rpm(run(&b, heavy, 0...40)) > rpm(run(&a, cool, 0...40)))
+}
+
+@Test func detectaUnaAppAtascada() {
+    var d = RunawayDetector()
+    let stuck = [ProcessUsage(name: "Chrome", cpu: 100), ProcessUsage(name: "kernel_task", cpu: 200)]
+    var found: Runaway?
+    for t in stride(from: 0.0, through: 890, by: 5) { found = d.update(stuck, at: t) }
+    #expect(found == nil)
+    _ = d.update([], at: 895)                                  // una pausa corta no reinicia
+    for t in stride(from: 900.0, through: 960, by: 5) { found = d.update(stuck, at: t) }
+    #expect(found == Runaway(name: "Chrome", minutes: 16))
+    #expect(d.update(stuck, at: 5000) == nil)                  // tras un reposo, de cero
+}

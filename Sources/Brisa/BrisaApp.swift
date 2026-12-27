@@ -38,6 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let event = NSAppleEventManager.shared().currentAppleEvent
         if event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem {
             DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue.hasPrefix("main") == true }.forEach { $0.close() } }
+        } else {
+            NSApp.activate()   // sin icono en el Dock, la ventana podría quedar detrás
         }
         monitor.onSample = { [weak self] in self?.updateTitle() }
         updateTitle()
@@ -47,7 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let temperature = monitor.snapshot?.cpuAverage.degrees ?? "—"
         let fan = monitor.snapshot?.fan
         let level = fan.map { MenuBarImage.level(rpm: $0.rpm, min: $0.minRPM, max: $0.maxRPM) } ?? 0
-        // Con mucho calor o control perdido, el aviso sustituye al dibujo: ocupa lo mismo y se ve más.
+        let maxed = fan.map { MenuBarImage.isMaxed(rpm: $0.rpm, min: $0.minRPM, max: $0.maxRPM) } ?? false
+        // Al máximo, con mucho calor o con el control perdido aparece el triángulo.
         let alert = monitor.heat == .veryHot || monitor.control.problem != nil
 
         // Las rpm exactas quedan al pasar el ratón por encima.
@@ -58,10 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item?.button?.setAccessibilityLabel("Brisa. \(detail)")
         }
         // Solo se redibuja si cambia algo visible.
-        let new = "\(temperature) \(level) \(alert)"
+        let new = "\(temperature) \(level) \(maxed) \(alert)"
         if new != shown {
             shown = new
-            item?.button?.image = MenuBarImage.make(temperature: temperature, level: level, alert: alert)
+            item?.button?.image = MenuBarImage.make(temperature: temperature, level: level, maxed: maxed, alert: alert)
         }
     }
 
@@ -71,13 +74,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             popover.performClose(nil)
         } else {
             // El contenido se crea al abrir y se descarta al cerrar: oculto no consume nada.
-            popover.contentViewController = NSHostingController(rootView: MenuView(open: { [weak self] in
+            let content = NSHostingController(rootView: MenuView(open: { [weak self] in
                 self?.popover.performClose(nil)
+                NSApp.activate()
                 NSWorkspace.shared.open(Bundle.main.bundleURL)   // reabre la ventana
             }, settings: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.showSettings()
             }).environment(monitor))
+            // El desglose es más alto que el resumen: el popover sigue al contenido.
+            content.sizingOptions = .preferredContentSize
+            popover.contentViewController = content
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }

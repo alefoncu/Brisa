@@ -22,6 +22,14 @@ permisos y eliges un modo distinto de macOS, además la aplica.
 Arriba se ve el estado (Todo bien, Caliente, Muy caliente) y la temperatura; debajo, el punto caliente,
 las rpm, la carga, qué hace el ventilador y, en la ventana, la última hora.
 
+Los tres datos se pueden pulsar:
+
+| Dato | Qué abre |
+|---|---|
+| Punto caliente | Temperatura de cada componente, sensor a sensor |
+| Ventilador | Escáner térmico: el Mac por dentro (esquema orientativo) con el aire en movimiento |
+| Procesador | Las apps y tareas que más lo cargan |
+
 ## Requisitos
 
 - Mac con Apple Silicon y ventilador (probado solo en MacBook Pro M2, macOS 27).
@@ -74,8 +82,12 @@ Potencia no ahorra ni suelta.
 
 ## Aprendizaje y ajustes
 
-- Brisa registra cómo se calienta y enfría el Mac. Con al menos una hora de datos variados, corrige la
-  curva del modo Auto, siempre dentro de un margen (−15 % / +25 %) y sin tocar las protecciones.
+- Cuando la temperatura lleva un minuto estable, Brisa apunta cuántos grados por vatio deja cada
+  velocidad del ventilador. Con dos velocidades bien conocidas, corrige la curva del modo Auto según
+  los vatios que gasta el Mac, antes de que suban los grados. Siempre dentro de un margen
+  (−15 % / +25 %) y sin tocar las protecciones.
+- Si una app lleva un cuarto de hora cargando el procesador y eso calienta el Mac, avisa (con los
+  avisos activados).
 - Los avisos, el arranque al iniciar sesión y la curva del modo activo están en «Ajustes» (⌘,).
 - Datos en `~/Library/Application Support/Brisa`; no salen del Mac.
 - El icono se genera con `python3 Resources/icono.py`.

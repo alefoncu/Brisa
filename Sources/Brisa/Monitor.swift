@@ -59,6 +59,8 @@ final class Monitor {
     @ObservationIgnored private var heatMeter = HeatMeter()
     @ObservationIgnored private var load = LoadMeter()
     @ObservationIgnored private var window = LearningWindow()
+    @ObservationIgnored private var runaway = RunawayDetector()
+    @ObservationIgnored private var runawayWarnings: [String: Double] = [:]
     @ObservationIgnored private var bucket: [Snapshot] = []
     @ObservationIgnored private var bucketEnd = Date()
     @ObservationIgnored private var lastSample = 0.0
@@ -102,6 +104,8 @@ final class Monitor {
         apply()
     }
 
+    func parts() -> [SensorGroup] { reader?.parts() ?? [] }
+
     private func sample() {
         snapshot = reader?.read()
         let battery = SystemState.battery()
@@ -123,7 +127,11 @@ final class Monitor {
         }
         lastSample = now
         if ticks % 5 == 0 {
-            Task { processes = await Task.detached { ProcessUsage.top() }.value }
+            Task {
+                let top = await Task.detached { ProcessUsage.top(8) }.value
+                processes = Array(top.prefix(3))
+                watch(top)
+            }
         }
         ticks += 1
         tick()
@@ -131,12 +139,23 @@ final class Monitor {
         onSample?()
     }
 
+    /// Avisa de una app atascada, solo si el Mac lo está pagando en calor o en ruido.
+    private func watch(_ top: [ProcessUsage]) {
+        guard let found = runaway.update(top, at: now), let s = snapshot else { return }
+        let noisy = s.fan.map { $0.rpm > $0.minRPM + 300 } ?? false
+        guard noisy || heat != .good, now - (runawayWarnings[found.name] ?? -.infinity) > 21_600 else { return }
+        runawayWarnings[found.name] = now
+        notify("\(found.name) no para de trabajar",
+               "Lleva \(found.minutes) min cargando el procesador y calienta el Mac. Si no lo esperabas, ciérralo.")
+    }
+
     private func learn(_ s: Snapshot) {
-        guard let fan = s.fan, fan.maxRPM > fan.minRPM else { return }
-        let fraction = fan.rpm < 100 ? 0 : min(1, max(0, (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM)))
+        // Con el ventilador parado enfría otra física: no se mezcla.
+        guard let fan = s.fan, fan.maxRPM > fan.minRPM, fan.rpm >= 100, let power = s.power else { return }
+        let fraction = min(1, max(0, (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM)))
         let before = model.samples
-        window.add(time: now, temp: s.cpuAverage, load: context.demand, fan: fraction, into: &model)
-        if model.samples != before, model.samples % 6 == 0 { Store.save(model, "model.json") }
+        window.add(time: now, temp: s.chip, power: power, fan: fraction, into: &model)
+        if model.samples != before { Store.save(model, "model.json") }
     }
 
     private func record(_ s: Snapshot) {

@@ -1,90 +1,106 @@
-import Foundation
-
-/// Aprende cómo se calienta y se enfría este Mac. Ajusta por mínimos cuadrados
-///   dT/dt = k0 + k1·carga + k2·(T−30) + k3·ventilador·(T−30)
-/// Solo guarda las sumas de la regresión: ocupa lo mismo tras una hora que tras un año.
+/// Aprende cuánto enfría cada velocidad del ventilador en este Mac.
+///
+/// Con la temperatura estable, el calor que entra (vatios del sistema) es el que sale:
+///   T = ambiente + vatios · R(ventilador)
+/// Se guarda la resistencia térmica R por tramos de velocidad. Solo se aprende de momentos
+/// estables, así da igual que quien mueve el ventilador sea la propia Brisa: a una velocidad
+/// dada, R es una propiedad del Mac. Ocupa lo mismo tras una hora que tras un año.
 public struct ThermalModel: Codable, Sendable, Equatable {
-    public static let ambient = 30.0
-    public static let samplesNeeded = 360      // una hora en ventanas de 10 s
-    public static let heavyNeeded = 60         // y de ella, diez minutos de trabajo intenso
-    public static let minimumFit = 0.3         // parte de los cambios de temperatura que debe explicar
-    static let forgetting = 0.9995             // lo antiguo pesa cada vez menos (polvo, verano…)
+    public static let ambient = 25.0
+    static let bins = 5
+    static let binNeeded = 5.0      // momentos estables para fiarse de un tramo
+    static let maxWeight = 60.0     // lo antiguo pesa cada vez menos (polvo, verano…)
+    static let minSpread = 0.25     // separación mínima entre la velocidad más baja y la más alta vistas
+    static let minEffect = 0.05     // el aire tiene que bajar R al menos un 5 %
 
-    var xx = [[Double]](repeating: [0, 0, 0, 0], count: 4)
-    var xy = [Double](repeating: 0, count: 4)
-    var yy = 0.0
-    public private(set) var heavy = 0
+    struct Bin: Codable, Sendable, Equatable {
+        var weight = 0.0, fan = 0.0, resistance = 0.0
+    }
+    var table = [Bin](repeating: Bin(), count: bins)
     public private(set) var samples = 0
-    public private(set) var minFan = 1.0
-    public private(set) var maxFan = 0.0
 
     public init() {}
 
-    /// `fan` es la fracción 0…1 del recorrido del ventilador; 0 si está parado.
-    public mutating func learn(temp: Double, slope: Double, load: Double, fan: Double) {
-        guard [temp, slope, load, fan].allSatisfy(\.isFinite), temp > 15, temp < 115, abs(slope) < 3 else { return }
-        let x = [1, load, (temp - Self.ambient) / 100, fan * (temp - Self.ambient) / 100]
-        for i in 0..<4 {
-            for j in 0..<4 { xx[i][j] = xx[i][j] * Self.forgetting + x[i] * x[j] }
-            xy[i] = xy[i] * Self.forgetting + x[i] * slope
-        }
-        yy = yy * Self.forgetting + slope * slope
+    /// Un momento estable: temperatura, vatios y fracción 0…1 del recorrido del ventilador.
+    public mutating func learn(temp: Double, power: Double, fan: Double) {
+        guard temp.isFinite, power.isFinite, fan.isFinite, temp > Self.ambient + 5, temp < 115,
+              power >= 5, fan >= 0, fan <= 1 else { return }
+        let i = min(Self.bins - 1, Int(fan * Double(Self.bins)))
+        var bin = table[i]
+        bin.weight = min(Self.maxWeight, bin.weight + 1)
+        bin.fan += (fan - bin.fan) / bin.weight
+        bin.resistance += ((temp - Self.ambient) / power - bin.resistance) / bin.weight
+        table[i] = bin
         samples += 1
-        if load > 0.5 { heavy += 1 }
-        minFan = min(minFan, fan)
-        maxFan = max(maxFan, fan)
     }
 
+    /// Hacen falta dos velocidades distintas con datos de sobra.
     public var progress: Double {
-        min(1, Double(samples) / Double(Self.samplesNeeded), Double(heavy) / Double(Self.heavyNeeded))
+        let best = table.map { min(1, $0.weight / Self.binNeeded) }.sorted(by: >)
+        return (best[0] + best[1]) / 2
     }
 
-    /// Coeficientes, solo si hay datos suficientes y dicen algo físicamente posible:
-    /// más carga calienta y más ventilador enfría.
-    public var coefficients: [Double]? {
-        guard progress >= 1, maxFan - minFan >= 0.3 else { return nil }
-        var a = xx, b = xy
-        for i in 0..<4 { a[i][i] += 1e-6 }
-        for col in 0..<4 {
-            let pivot = (col..<4).max { abs(a[$0][col]) < abs(a[$1][col]) }!
-            a.swapAt(col, pivot); b.swapAt(col, pivot)
-            guard abs(a[col][col]) > 1e-9 else { return nil }
-            for row in 0..<4 where row != col {
-                let f = a[row][col] / a[col][col]
-                for k in col..<4 { a[row][k] -= f * a[col][k] }
-                b[row] -= f * b[col]
+    /// R según la velocidad, de menos a más aire. Más aire nunca puede enfriar menos: los tramos
+    /// que por ruido digan lo contrario se promedian. nil si aún no hay con qué opinar.
+    var curve: [(fan: Double, resistance: Double)]? {
+        var points: [Bin] = []
+        for bin in table where bin.weight >= Self.binNeeded {
+            var next = bin
+            while let last = points.last, last.resistance < next.resistance {
+                let w = last.weight + next.weight
+                next = Bin(weight: w, fan: (last.fan * last.weight + next.fan * next.weight) / w,
+                           resistance: (last.resistance * last.weight + next.resistance * next.weight) / w)
+                points.removeLast()
             }
+            points.append(next)
         }
-        let k = (0..<4).map { b[$0] / a[$0][$0] }
-        guard k[1] > 0, k[3] < -0.05 else { return nil }
-        // R²: si el ajuste apenas explica lo que pasó, no se usa.
-        let residual = yy - (0..<4).reduce(0) { $0 + k[$1] * xy[$1] }
-        let total = yy - xy[0] * xy[0] / xx[0][0]
-        return total > 0 && 1 - residual / total >= Self.minimumFit ? k : nil
+        guard let low = points.first, let high = points.last, high.fan - low.fan >= Self.minSpread,
+              high.resistance < low.resistance * (1 - Self.minEffect) else { return nil }
+        return points.map { ($0.fan, $0.resistance) }
     }
 
-    /// Fracción de ventilador que mantendría `target` grados con esta carga.
-    public func fanNeeded(toHold target: Double, load: Double) -> Double? {
-        guard let k = coefficients, target > Self.ambient + 10 else { return nil }
-        let t = (target - Self.ambient) / 100
-        return min(1, max(0, (k[0] + k[1] * load + k[2] * t) / (-k[3] * t)))
+    public var isReady: Bool { curve != nil }
+
+    /// Fracción de ventilador que mantendría `target` grados gastando `power` vatios.
+    /// No se extrapola por debajo de la velocidad más baja observada.
+    public func fanNeeded(toHold target: Double, power: Double) -> Double? {
+        guard let curve, power >= 5, target > Self.ambient + 10 else { return nil }
+        let needed = (target - Self.ambient) / power
+        if curve[0].resistance <= needed { return curve[0].fan }
+        for (a, b) in zip(curve, curve.dropFirst()) where b.resistance <= needed {
+            return a.fan + (b.fan - a.fan) * (a.resistance - needed) / (a.resistance - b.resistance)
+        }
+        return 1
     }
 }
 
-/// Agrupa lecturas de un segundo en ventanas de 10 s para que el ruido no engañe al aprendizaje.
+/// Espera un minuto estable antes de aprender: mientras el Mac se está calentando o enfriando,
+/// parte del calor se queda dentro y la cuenta no sale.
 public struct LearningWindow: Sendable {
-    private var points: [(time: Double, temp: Double, load: Double, fan: Double)] = []
+    static let span = 60.0
+    private var points: [(time: Double, temp: Double, power: Double, fan: Double)] = []
     public init() {}
 
-    public mutating func add(time: Double, temp: Double, load: Double, fan: Double, into model: inout ThermalModel) {
+    public mutating func add(time: Double, temp: Double, power: Double, fan: Double, into model: inout ThermalModel) {
         if let last = points.last, time - last.time > 3 || time <= last.time { points = [] }
-        points.append((time, temp, load, fan))
-        guard let first = points.first, time - first.time >= 10 else { return }
-        let n = Double(points.count)
-        model.learn(temp: points.reduce(0) { $0 + $1.temp } / n,
-                    slope: Controller.slope(points.map { ($0.time, $0.temp) }),
-                    load: points.reduce(0) { $0 + $1.load } / n,
-                    fan: points.reduce(0) { $0 + $1.fan } / n)
-        points = []
+        points.append((time, temp, power, fan))
+        guard let first = points.first, time - first.time >= Self.span else { return }
+        let half = points.count / 2
+        let old = points.prefix(half), new = points.suffix(points.count - half)
+        func mean(_ p: ArraySlice<(time: Double, temp: Double, power: Double, fan: Double)>,
+                  _ value: ((time: Double, temp: Double, power: Double, fan: Double)) -> Double) -> Double {
+            p.reduce(0) { $0 + value($1) } / Double(p.count)
+        }
+        let all = points[...]
+        let watts = mean(all) { $0.power }
+        let fans = points.map(\.fan)
+        if abs(mean(new) { $0.temp } - mean(old) { $0.temp }) < 1.5,
+           abs(mean(new) { $0.power } - mean(old) { $0.power }) < 0.15 * watts,
+           fans.max()! - fans.min()! < 0.15 {
+            model.learn(temp: mean(all) { $0.temp }, power: watts, fan: mean(all) { $0.fan })
+            points = []
+        } else {
+            points.removeAll { time - $0.time > Self.span - 10 }   // se desliza y vuelve a mirar
+        }
     }
 }

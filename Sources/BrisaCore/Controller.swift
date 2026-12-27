@@ -82,6 +82,8 @@ public struct Controller: Sendable {
     static let heatGain = 0.0004       // aire extra por cada grado y segundo sobre el objetivo
     static let heatDecay = 0.002       // y lo que se retira por segundo cuando ya ha enfriado
     static let demandSmoothing = 30.0  // trabajo sostenido, no un momento
+    static let powerSmoothing = 8.0    // los vatios avisan antes que los grados
+    static let slopeDoubt = 1.5        // errores típicos que se restan a la pendiente: el ruido no es subida
     static let idleDelay = 60.0        // calma necesaria antes de dejar que el ventilador pare
 
     private var history: [(time: Double, temp: Double)] = []
@@ -90,6 +92,7 @@ public struct Controller: Sendable {
     private var lastTime: Double?
     private var smoothedHot: Double?
     private var smoothedLoad: Double?
+    private var smoothedPower: Double?
     private var extra = 0.0            // aire añadido porque el calor no baja
     private var lowerSince: Double?
     private var lastSetup: (mode: Mode, curve: Curve)?
@@ -110,7 +113,7 @@ public struct Controller: Sendable {
 
     /// Olvida lo observado: tras un reposo o sin datos, lo anterior no vale.
     private mutating func forget() {
-        history = []; lastRPM = nil; smoothed = nil; smoothedHot = nil; smoothedLoad = nil
+        history = []; lastRPM = nil; smoothed = nil; smoothedHot = nil; smoothedLoad = nil; smoothedPower = nil
         extra = 0; lowerSince = nil; sustainedDemand = 0; calmSince = nil; resting = false
     }
 
@@ -129,7 +132,7 @@ public struct Controller: Sendable {
         }
         lastTime = time
         // La media salta varios grados de un segundo a otro; sin filtrar, el ventilador la persigue.
-        let temp = smoothed.map { $0 + (s.cpuAverage - $0) * dt / (Self.smoothing + dt) } ?? s.cpuAverage
+        let temp = smoothed.map { $0 + (s.chip - $0) * dt / (Self.smoothing + dt) } ?? s.chip
         smoothed = temp
         let k = dt / (Self.fastSmoothing + dt)
         let hot = smoothedHot.map { $0 + (s.hottest - $0) * k } ?? s.hottest
@@ -138,7 +141,10 @@ public struct Controller: Sendable {
         let load = smoothedLoad.map { $0 + (context.demand - $0) * k } ?? context.demand
         smoothedLoad = load
         sustainedDemand += (context.demand - sustainedDemand) * dt / (Self.demandSmoothing + dt)
-        history.append((time, s.cpuAverage))
+        if let watts = s.power {
+            smoothedPower = smoothedPower.map { $0 + (watts - $0) * dt / (Self.powerSmoothing + dt) } ?? watts
+        }
+        history.append((time, s.chip))
         history.removeAll { time - $0.time > Self.window }
         let slope = Self.slope(history)
 
@@ -190,7 +196,7 @@ public struct Controller: Sendable {
         var effective = temp
         var reason: Reason = temp < start + 8 ? .comfortable : .warm
 
-        let rise = max(0, slope) * Self.horizon
+        let rise = Self.certainRise(history) * Self.horizon
         effective += min(rise, 10)
         if rise > 2 { reason = .anticipating }
         if smart && load > 0.6 && saving < .medium {
@@ -203,7 +209,8 @@ public struct Controller: Sendable {
         // Aprendido: si este Mac necesita más o menos aire que la curva para no pasar de la
         // temperatura objetivo, se corrige. Acotado, para que un mal ajuste no haga daño.
         if smart, reason != .anticipating,
-           let needed = model?.fanNeeded(toHold: target, load: load),
+           let watts = smoothedPower,
+           let needed = model?.fanNeeded(toHold: target, power: watts),
            temp > start {
             // Por encima de la temperatura objetivo lo aprendido solo puede pedir más aire, nunca menos.
             let lowest = temp < target ? (saving > .none ? -0.25 : -0.15) : 0
@@ -275,6 +282,21 @@ public struct Controller: Sendable {
         rpm = min(fan.maxRPM, max(fan.minRPM, rpm))
         lastRPM = rpm
         return Decision(command: .target(rpm: rpm), reason: reason, slope: slope)
+    }
+
+    /// Cuánto sube con seguridad (°C/s): la pendiente menos su margen de error.
+    static func certainRise(_ points: [(time: Double, temp: Double)]) -> Double {
+        let s = slope(points)
+        guard s > 0 else { return 0 }
+        let n = Double(points.count)
+        let mx = points.reduce(0) { $0 + $1.time } / n
+        let my = points.reduce(0) { $0 + $1.temp } / n
+        let spread = points.reduce(0) { $0 + ($1.time - mx) * ($1.time - mx) }
+        let residual = points.reduce(0) { sum, p in
+            let e = p.temp - my - s * (p.time - mx)
+            return sum + e * e
+        }
+        return max(0, s - slopeDoubt * (residual / (n - 2) / spread).squareRoot())
     }
 
     /// Pendiente por mínimos cuadrados; 0 si aún hay pocos datos.

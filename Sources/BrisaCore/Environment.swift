@@ -89,13 +89,17 @@ public enum SystemState {
 public struct ProcessUsage: Sendable, Identifiable, Equatable {
     public var name: String
     public var cpu: Double   // % de un núcleo
+    /// Procesos que se han sumado.
+    public var count = 1
+    /// Ruta del `.app` al que pertenecen, si son de una app.
+    public var appPath: String?
     public var id: String { name }
 
     public static func top(_ limit: Int = 3) -> [ProcessUsage] {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        task.arguments = ["-Aceo", "pcpu=,comm=", "-r"]
-        task.environment = ["LC_ALL": "C"]
+        task.arguments = ["-Aeo", "pcpu=,comm=", "-r"]
+        task.environment = ["LC_ALL": "en_US.UTF-8"]
         let pipe = Pipe()
         task.standardOutput = pipe
         guard (try? task.run()) != nil else { return [] }
@@ -104,16 +108,31 @@ public struct ProcessUsage: Sendable, Identifiable, Equatable {
         return parse(String(decoding: data, as: UTF8.self), limit: limit)
     }
 
-    /// Suma los procesos con el mismo nombre y descarta el propio `ps`.
+    /// Suma los procesos de la misma app (ayudantes incluidos) o con el mismo nombre, y descarta el propio `ps`.
     static func parse(_ output: String, limit: Int) -> [ProcessUsage] {
-        var total: [String: Double] = [:]
+        var total: [String: ProcessUsage] = [:]
         for line in output.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-            guard parts.count == 2, let cpu = Double(parts[0]) else { continue }
-            let name = parts[1].trimmingCharacters(in: .whitespaces)
-            if name != "ps" { total[name, default: 0] += cpu }
+            // Con coma decimal si el sistema está en español.
+            guard parts.count == 2, let cpu = Double(parts[0].replacingOccurrences(of: ",", with: ".")) else { continue }
+            let command = parts[1].trimmingCharacters(in: .whitespaces)
+            let path = command.split(separator: "/").map(String.init)
+            var name = command.hasPrefix("/") ? path.last ?? command : command
+            var appPath: String?
+            if command.hasPrefix("/"), let i = path.firstIndex(where: { $0.hasSuffix(".app") }) {
+                name = String(path[i].dropLast(4))
+                appPath = "/" + path[...i].joined(separator: "/")
+            }
+            if name == "ps" { continue }
+            if var p = total[name] {
+                p.cpu += cpu
+                p.count += 1
+                total[name] = p
+            } else {
+                total[name] = ProcessUsage(name: name, cpu: cpu, appPath: appPath)
+            }
         }
-        return total.map { ProcessUsage(name: $0.key, cpu: $0.value) }
+        return total.values
             .filter { $0.cpu >= 1 }
             .sorted { $0.cpu > $1.cpu }
             .prefix(limit).map { $0 }

@@ -71,13 +71,14 @@ struct Glow: View {
 /// Los tres datos que acompañan al estado, y qué está haciendo el ventilador.
 struct Readings: View {
     @Environment(Monitor.self) private var monitor
+    @Binding var detail: Detail?
 
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                tile("Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.hottest.degrees)
-                tile(monitor.snapshot?.fan.map { "Ventilador \($0.word)" } ?? "Ventilador", "fan.fill", .cyan, monitor.snapshot?.fan.map { "\($0.rpm.rpmText) rpm" })
-                tile("Procesador", "cpu.fill", .purple, "\(Int((monitor.context.cpuLoad * 100).rounded())) %")
+                tile(.temperatures, "Punto caliente", "flame.fill", monitor.heat.color, monitor.snapshot?.hottest.degrees)
+                tile(.scanner, monitor.snapshot?.fan.map { "Ventilador \($0.word)" } ?? "Ventilador", "fan.fill", .cyan, monitor.snapshot?.fan.map { "\($0.rpm.rpmText) rpm" })
+                tile(.processes, "Procesador", "cpu.fill", .purple, "\(Int((monitor.context.cpuLoad * 100).rounded())) %")
             }
             if monitor.control.enabled, let reason = monitor.decision?.reason {
                 Text(reason.text).font(.callout).foregroundStyle(.secondary)
@@ -86,17 +87,26 @@ struct Readings: View {
         }
     }
 
-    private func tile(_ title: String, _ icon: String, _ color: Color, _ value: String?) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: icon).font(.title3).foregroundStyle(color.gradient).accessibilityHidden(true)
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? "—").font(.headline).monospacedDigit()
+    private func tile(_ target: Detail, _ title: String, _ icon: String, _ color: Color, _ value: String?) -> some View {
+        Button { detail = target } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.title3).foregroundStyle(color.gradient).accessibilityHidden(true)
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(value ?? "—").font(.headline).monospacedDigit()
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .contentShape(.rect(cornerRadius: 14))
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    .padding(6).accessibilityHidden(true)
+            }
         }
-        .lineLimit(1)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .glassEffect(.regular.tint(color.opacity(0.14)), in: .rect(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(color.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
+        .help(target.help)
+        .accessibilityHint(target.help)
     }
 }
 
@@ -203,13 +213,17 @@ struct MainView: View {
     @Environment(Monitor.self) private var monitor
     /// Con la ventana cerrada, tapada del todo o la pantalla bloqueada no se dibuja nada que dependa de los sensores.
     @State private var onScreen = true
+    @State private var detail: Detail?
 
     var body: some View {
         ScrollView {
-            if onScreen {
+            if onScreen, let shown = detail {
+                DetailView(detail: shown) { detail = nil }
+                    .padding(20)
+            } else if onScreen {
                 VStack(spacing: 16) {
                     StatusHeader(large: true)
-                    Readings()
+                    Readings(detail: $detail)
                     ModePicker()
                     Notice()
                     HourChart()
@@ -226,7 +240,8 @@ struct MainView: View {
                 .padding(24)
             }
         }
-        .frame(width: 420, height: 720)
+        // El escáner necesita sitio: la ventana se ensancha mientras está abierto.
+        .frame(width: detail == .scanner ? 560 : 420, height: 720)
         .background(Glow())
         .task {
             // Si se abre con la pantalla bloqueada no llega ningún aviso: se comprueba al empezar.
@@ -245,11 +260,26 @@ struct MainView: View {
 struct MenuView: View {
     var open: () -> Void
     var settings: () -> Void
+    @State private var detail: Detail?
 
     var body: some View {
+        Group {
+            if let shown = detail {
+                ScrollView {
+                    DetailView(detail: shown, compact: true) { detail = nil }.padding(16)
+                }
+                .frame(width: 360, height: 560)
+                .background(Glow())
+            } else {
+                summary
+            }
+        }
+    }
+
+    private var summary: some View {
         VStack(spacing: 14) {
             StatusHeader()
-            Readings()
+            Readings(detail: $detail)
             Notice()
             ModePicker()
             Divider()

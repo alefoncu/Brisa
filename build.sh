@@ -7,6 +7,8 @@ swift test --scratch-path "$BUILD" >/dev/null
 swift build -c release --scratch-path "$BUILD"
 APP="$HOME/Applications/Brisa.app"
 mkdir -p "$APP/Contents/MacOS"
+# Borrar antes de copiar: sobrescribir en el sitio mata la app abierta (firma inválida).
+rm -f "$APP/Contents/MacOS/Brisa"
 cp "$BUILD/release/Brisa" "$APP/Contents/MacOS/Brisa"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -21,6 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundleDevelopmentRegion</key><string>es</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
 RES="$APP/Contents/Resources"

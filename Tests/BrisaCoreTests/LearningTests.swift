@@ -1,33 +1,57 @@
 import Testing
 @testable import BrisaCore
 
-/// Mac simulado: se calienta con la carga y se enfría con el ventilador.
-private func trained(cooling: Double = 1.2, samples: Int = 600) -> ThermalModel {
+/// Mac simulado: más aire, menos grados por vatio.
+private func resistance(_ fan: Double) -> Double { 3 - 1.5 * fan }
+
+private func trained(cooling: Double = 1.5, samples: Int = 100) -> ThermalModel {
     var m = ThermalModel()
     for i in 0..<samples {
-        let load = Double(i % 11) / 10, fan = Double(i % 7) / 6, temp = 45 + Double(i % 13) * 3
-        let t = (temp - 30) / 100
-        m.learn(temp: temp, slope: 0.05 + 0.8 * load - 0.3 * t - cooling * fan * t, load: load, fan: fan)
+        let fan = Double(i % 5) / 4, power = 10 + Double(i % 4) * 5
+        m.learn(temp: 25 + power * (3 - cooling * fan) * (power > 20 ? 0.8 : 1), power: power, fan: fan)
     }
     return m
 }
 
-@Test func recuperaLosCoeficientesDelMacSimulado() throws {
-    let k = try #require(trained().coefficients)
-    for (value, expected) in zip(k, [0.05, 0.8, -0.3, -1.2]) { #expect(abs(value - expected) < 0.02) }
+@Test func aprendeCuantoEnfriaCadaVelocidad() throws {
+    var m = ThermalModel()
+    for i in 0..<100 {
+        let fan = Double(i % 5) / 4
+        m.learn(temp: 25 + 20 * resistance(fan), power: 20, fan: fan)
+    }
+    // 25 + 20·R(0,5) = 70
+    let needed = try #require(m.fanNeeded(toHold: 70, power: 20))
+    #expect(abs(needed - 0.5) < 0.02)
 }
 
-@Test func conMasCargaPideMasVentilador() throws {
+@Test func conMasVatiosPideMasVentilador() throws {
     let m = trained()
-    let low = try #require(m.fanNeeded(toHold: 72, load: 0.3))
-    let high = try #require(m.fanNeeded(toHold: 72, load: 0.6))
+    let low = try #require(m.fanNeeded(toHold: 72, power: 20))
+    let high = try #require(m.fanNeeded(toHold: 72, power: 30))
     #expect(high > low)
+    #expect(m.fanNeeded(toHold: 72, power: 200) == 1)
+    #expect(m.fanNeeded(toHold: 72, power: 6) == 0)
 }
 
 @Test func noOpinaSinDatosSuficientesNiSiNoTieneSentido() {
-    #expect(trained(samples: 100).coefficients == nil)
-    #expect(trained(cooling: -1).coefficients == nil)   // "el ventilador calienta": datos malos
-    #expect(ThermalModel().fanNeeded(toHold: 72, load: 0.5) == nil)
+    #expect(!trained(samples: 8).isReady)
+    #expect(!trained(cooling: -1).isReady)   // "el ventilador calienta": datos malos
+    var oneSpeed = ThermalModel()
+    for _ in 0..<100 { oneSpeed.learn(temp: 70, power: 20, fan: 0.2) }
+    #expect(!oneSpeed.isReady && oneSpeed.progress == 0.5)
+}
+
+@Test func soloAprendeDeMomentosEstables() {
+    var model = ThermalModel(), window = LearningWindow()
+    for t in 0...200 {   // calentándose sin parar
+        window.add(time: Double(t), temp: 40 + Double(t) * 0.2, power: 20, fan: 0.5, into: &model)
+    }
+    #expect(model.samples == 0)
+    for t in 201...400 {
+        let noise = t.isMultiple(of: 2) ? 2.0 : -2.0
+        window.add(time: Double(t), temp: 70 + noise, power: 20 + noise, fan: 0.5, into: &model)
+    }
+    #expect(model.samples >= 2)
 }
 
 @Test func elAprendizajeNoSaltaLaEmergenciaNiLosLimites() {
@@ -50,31 +74,19 @@ private func trained(cooling: Double = 1.2, samples: Int = 600) -> ThermalModel 
 
 @Test func lasVentanasDescartanHuecos() {
     var model = ThermalModel(), window = LearningWindow()
-    for t in [0.0, 1, 2, 60, 61, 62] { window.add(time: t, temp: 60, load: 0.5, fan: 0.5, into: &model) }
-    #expect(model.samples == 0)
-    for t in 63...75 { window.add(time: Double(t), temp: 60, load: 0.5, fan: 0.5, into: &model) }
-    #expect(model.samples == 1)
-}
-
-@Test func sinTrabajoIntensoOConRuidoNoOpina() {
-    var light = ThermalModel(), noisy = ThermalModel()
-    for i in 0..<600 {
-        let fan = Double(i % 7) / 6, temp = 45 + Double(i % 13) * 3, t = (temp - 30) / 100
-        let load = Double(i % 11) / 25                      // nunca pasa de 0,4
-        light.learn(temp: temp, slope: 0.05 + 0.8 * load - 0.3 * t - 1.2 * fan * t, load: load, fan: fan)
-        let heavy = Double(i % 11) / 10
-        let noise = i % 2 == 0 ? 1.5 : -1.5
-        noisy.learn(temp: temp, slope: 0.05 + 0.8 * heavy - 0.3 * t - 1.2 * fan * t + noise, load: heavy, fan: fan)
+    for t in Array(0...50) + Array(100...150) {
+        window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model)
     }
-    #expect(light.coefficients == nil)
-    #expect(noisy.coefficients == nil)
+    #expect(model.samples == 0)
+    for t in 151...165 { window.add(time: Double(t), temp: 60, power: 20, fan: 0.5, into: &model) }
+    #expect(model.samples == 1)
 }
 
 @Test func porEncimaDelObjetivoNuncaBajaElVentilador() {
     var plain = Controller(), learned = Controller()
     learned.model = trained()
     let fan = FanReading(rpm: 3000, minRPM: 1199, maxRPM: 7199)
-    let hot = Snapshot(cpuAverage: 80, cpuHottest: 85, fan: fan)
+    let hot = Snapshot(cpuAverage: 80, cpuHottest: 85, fan: fan, power: 30)
     let a = plain.decide(hot, context: Context(), mode: .smart, at: 0)
     let b = learned.decide(hot, context: Context(), mode: .smart, at: 0)
     #expect(a.command == b.command)
