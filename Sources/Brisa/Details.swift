@@ -25,36 +25,26 @@ struct DetailView: View {
     var detail: Detail
     var compact = false
     var back: () -> Void
+    /// La pieza abierta en el escáner: mientras la haya, Escape la cierra a ella y no la vista.
+    @State private var piece: Piece?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button(action: back) { Label("Atrás", systemImage: "chevron.left") }
                     .buttonStyle(.glass)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(piece == nil ? .cancelAction : nil)
                 Text(detail.title).font(.title2).bold()
                     .accessibilityAddTraits(.isHeader)
             }
             switch detail {
             case .temperatures: TemperaturesView()
-            case .scanner: ScannerView(compact: compact)
+            case .scanner: ScannerView(compact: compact, selected: $piece)
             case .processes: ProcessesView()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-}
-
-/// Azul frío a rojo, de 30° a 95°.
-private func thermal(_ temp: Double) -> Color {
-    let stops: [(Double, Double, Double, Double)] = [
-        (30, 0.20, 0.45, 0.95), (48, 0.21, 0.78, 0.91), (62, 1.00, 0.84, 0.04), (78, 1.00, 0.50, 0.00), (95, 1.00, 0.18, 0.13),
-    ]
-    let t = min(95, max(30, temp))
-    let i = max(1, stops.firstIndex { $0.0 >= t } ?? stops.count - 1)
-    let (a, b) = (stops[i - 1], stops[i])
-    let k = (t - a.0) / (b.0 - a.0)
-    return Color(red: a.1 + (b.1 - a.1) * k, green: a.2 + (b.2 - a.2) * k, blue: a.3 + (b.3 - a.3) * k)
 }
 
 private extension SensorGroup.Part {
@@ -114,30 +104,31 @@ private struct TemperaturesView: View {
         let count = group.sensors.count == 1 ? "1 sensor" : "\(group.sensors.count) sensores"
         return VStack(alignment: .leading, spacing: 8) {
             Button {
-                open.formSymmetricDifference([group.part])
+                withAnimation(Motion.change) { open.formSymmetricDifference([group.part]) }
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(group.part.title).font(.headline)
                         Text(count).font(.caption).foregroundStyle(.secondary)
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
                         Spacer()
                         Text(group.average.degrees).font(.title3).bold().monospacedDigit()
                     }
-                    Bar(fraction: group.average / 100, color: thermal(group.average))
+                    Bar(fraction: group.average / 100, color: infrared(group.average))
                     if group.sensors.count > 1 {
                         Text("Punto más caliente \(group.hottest.degrees)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityValue(expanded ? "desplegado" : "plegado")
             if expanded {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], spacing: 6) {
                     ForEach(group.sensors) { sensor in
                         HStack(spacing: 4) {
-                            Circle().fill(thermal(sensor.temp)).frame(width: 7, height: 7).accessibilityHidden(true)
+                            Circle().fill(infrared(sensor.temp)).frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(sensor.id).foregroundStyle(.secondary)
                             Text(sensor.temp.degrees)
                         }
@@ -145,6 +136,7 @@ private struct TemperaturesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .transition(.opacity)
             }
         }
         .card()

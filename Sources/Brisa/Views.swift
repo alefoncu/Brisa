@@ -48,6 +48,8 @@ struct StatusHeader: View {
             .font(large ? .title2 : .headline).bold()
             .padding(.horizontal, 14).padding(.vertical, 5)
             .background(monitor.heat.color.opacity(0.24), in: .capsule)
+            .contentTransition(.opacity)
+            .animation(Motion.change, value: monitor.heat)
     }
 
     @ViewBuilder private var owner: some View {
@@ -83,6 +85,8 @@ struct Readings: View {
             if monitor.control.enabled, let reason = monitor.decision?.reason {
                 Text(reason.text).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .animation(Motion.change, value: reason)
             }
         }
     }
@@ -103,8 +107,7 @@ struct Readings: View {
                     .padding(6).accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(color.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
+        .buttonStyle(PressStyle(glass: color, lifts: true))
         .help(target.help)
         .accessibilityHint(target.help)
     }
@@ -164,16 +167,46 @@ struct HourChart: View {
     }
 }
 
+/// Selector de modo propio: la marca se desliza hasta la opción elegida (el de macOS salta).
 struct ModePicker: View {
     @Environment(Monitor.self) private var monitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var space
+
     var body: some View {
-        Picker("Modo", selection: Binding(get: { monitor.selected }, set: { monitor.select($0) })) {
-            ForEach(Mode.allCases) { Text($0.title).tag($0) }
+        let installed = monitor.control.installed
+        HStack(spacing: 0) {
+            ForEach(Mode.allCases) { segment($0) }
         }
-        .pickerStyle(.segmented)
-        .controlSize(.large)
-        .labelsHidden()
-        .disabled(!monitor.control.installed)
+        .padding(3)
+        .background(.quaternary, in: .capsule)
+        // Por valor, para que también se deslice al elegir desde la Touch Bar.
+        .animation(reduceMotion ? nil : Motion.change, value: monitor.selected)
+        .opacity(installed ? 1 : 0.5)
+        .disabled(!installed)
+        // Para VoiceOver sigue siendo un selector normal.
+        .accessibilityRepresentation {
+            Picker("Modo", selection: Binding(get: { monitor.selected }, set: { monitor.select($0) })) {
+                ForEach(Mode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .disabled(!installed)
+        }
+    }
+
+    private func segment(_ mode: Mode) -> some View {
+        let on = monitor.selected == mode
+        return Button { monitor.select(mode) } label: {
+            Text(mode.title)
+                .fontWeight(.medium)
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(PressStyle())
+        .background {
+            if on { Capsule().fill(Color.accentColor).matchedGeometryEffect(id: "marca", in: space) }
+        }
     }
 }
 
@@ -182,6 +215,23 @@ struct Notice: View {
     @Environment(Monitor.self) private var monitor
 
     var body: some View {
+        // Entra y sale fundiéndose; el resto se aparta con suavidad.
+        content
+            .transition(.opacity)
+            .animation(Motion.change, value: kind)
+    }
+
+    private var kind: Int {
+        let control = monitor.control
+        if !control.installed { return 1 }
+        if control.problem != nil { return 2 }
+        if control.outdated { return 3 }
+        return monitor.heat != .good && cause != nil ? 4 : 0
+    }
+
+    private var cause: ProcessUsage? { monitor.processes.first { $0.cpu >= 100 && !$0.isSystem } }
+
+    @ViewBuilder private var content: some View {
         let control = monitor.control
         if !control.installed {
             box(.secondary) {
@@ -200,7 +250,7 @@ struct Notice: View {
                 Button("Reinstalar…") { control.install() }
                 if !control.installResult.isEmpty { Text(control.installResult) }
             }
-        } else if monitor.heat != .good, let cause = monitor.processes.first(where: { $0.cpu >= 100 && !$0.isSystem }) {
+        } else if monitor.heat != .good, let cause {
             box(monitor.heat.color) { Text("Lo provoca **\(cause.name)**") }
         }
     }
@@ -223,9 +273,12 @@ struct MainView: View {
 
     var body: some View {
         ScrollView {
+            ZStack(alignment: .top) {
             if onScreen, let shown = screen.detail {
                 DetailView(detail: shown) { screen.detail = nil }
                     .padding(20)
+                    .id(shown)
+                    .enters(from: 24)
             } else if onScreen {
                 VStack(spacing: 16) {
                     StatusHeader(large: true)
@@ -244,7 +297,10 @@ struct MainView: View {
                     }
                 }
                 .padding(24)
+                .enters(from: -24)
             }
+            }
+            .animation(Motion.change, value: screen.detail)
         }
         // El escáner necesita sitio: la ventana se ensancha mientras está abierto.
         .frame(width: screen.detail == .scanner ? 560 : 420, height: 720)
@@ -269,17 +325,20 @@ struct MenuView: View {
     @Environment(Screen.self) private var screen
 
     var body: some View {
-        Group {
+        ZStack(alignment: .top) {
             if let shown = screen.detail {
                 ScrollView {
                     DetailView(detail: shown, compact: true) { screen.detail = nil }.padding(16)
                 }
                 .frame(width: 360, height: 560)
                 .background(Glow())
+                .id(shown)
+                .enters(from: 24)
             } else {
-                summary
+                summary.enters(from: -24)
             }
         }
+        .animation(Motion.change, value: screen.detail)
     }
 
     private var summary: some View {

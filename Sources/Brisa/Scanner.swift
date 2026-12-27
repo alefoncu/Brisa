@@ -1,335 +1,716 @@
 import BrisaCore
 import SwiftUI
 
-/// Piezas del esquema, en un plano de 760 × 400 (el Mac visto desde arriba, sin teclado).
-private enum Piece: CaseIterable {
-    case fan, chip, ssd, wifi, charger, battery
+/// Piezas del esquema, en un plano de 760 × 566 (el Mac visto desde arriba, sin teclado).
+/// Las coordenadas parten del borde de la carcasa; por encima quedan 38 puntos para el aire que sale.
+/// No van a escala: las piezas están agrandadas para que cada una lleve dentro su lectura.
+enum Piece: CaseIterable {
+    case fan, cpu, gpu, charger, ssd, wifi, battery
 
-    static let plane = CGSize(width: 760, height: 400)
-    static let fanCenter = CGPoint(x: 215, y: 126)
-    // Dónde nace el calor de cada pieza, dentro de su recuadro.
-    static let die = CGRect(x: 370, y: 89, width: 52, height: 74)
-    static let ram = [CGRect(x: 424, y: 89, width: 22, height: 34), CGRect(x: 424, y: 129, width: 22, height: 34)]
-    static let nand = [CGRect(x: 498, y: 101, width: 32, height: 50), CGRect(x: 536, y: 101, width: 32, height: 50)]
-    static let cells = [40.0, 178, 316, 454, 592].map { CGRect(x: $0, y: 250, width: 128, height: 104) }
+    static let plane = CGSize(width: 760, height: 566)
+    static let top: CGFloat = 38
+    static let fanCenter = CGPoint(x: 215, y: 142)
+    /// Las celdas de la batería; la primera es la del centro, la que se toca.
+    static let cells = [(248, 240, 264, 124), (108, 240, 134, 124), (518, 240, 134, 124),
+                        (108, 370, 134, 134), (518, 370, 134, 134)].map { CGRect(x: $0.0, y: $0.1, width: $0.2, height: $0.3) }
 
-    /// Recuadro de la pieza: se dibuja, se toca y lleva la cifra en el centro.
     var rect: CGRect {
         switch self {
-        case .fan: CGRect(x: 147, y: 58, width: 136, height: 136)
-        case .charger: CGRect(x: 36, y: 86, width: 82, height: 80)
-        case .chip: CGRect(x: 342, y: 86, width: 108, height: 80)
-        case .ssd: CGRect(x: 486, y: 86, width: 94, height: 80)
-        case .wifi: CGRect(x: 596, y: 86, width: 88, height: 80)
-        case .battery: CGRect(x: 36, y: 246, width: 688, height: 112)
+        case .fan: CGRect(x: 139, y: 66, width: 152, height: 152)
+        case .cpu: CGRect(x: 320, y: 92, width: 100, height: 104)
+        case .gpu: CGRect(x: 424, y: 92, width: 100, height: 104)
+        case .charger: CGRect(x: 32, y: 96, width: 88, height: 96)
+        case .ssd: CGRect(x: 568, y: 96, width: 78, height: 96)
+        case .wifi: CGRect(x: 656, y: 96, width: 78, height: 96)
+        case .battery: Self.cells[0]
         }
     }
-    /// Los nombres van alineados bajo las piezas; el de la batería, dentro de ella.
-    var namePoint: CGPoint { CGPoint(x: rect.midX, y: self == .battery ? 328 : 214) }
-    var valuePoint: CGPoint { CGPoint(x: rect.midX, y: self == .battery ? 293 : rect.midY) }
+    var radius: CGFloat {
+        switch self {
+        case .fan: rect.width / 2
+        case .cpu, .gpu: 9
+        default: 12
+        }
+    }
     var title: String {
         switch self {
         case .fan: "Ventilador"
-        case .chip: "Chip M"
+        case .cpu: "Procesador"
+        case .gpu: "Gráfica"
+        case .charger: "Cargador"
         case .ssd: "SSD"
         case .wifi: "Wi-Fi"
-        case .charger: "Cargador"
         case .battery: "Batería"
+        }
+    }
+    /// En el popover no cabe el nombre entero del chip.
+    var shortTitle: String {
+        switch self {
+        case .cpu: "CPU"
+        case .gpu: "GPU"
+        default: title
         }
     }
     var part: SensorGroup.Part? {
         switch self {
         case .fan: nil
-        case .chip: .cpu
+        case .cpu: .cpu
+        case .gpu: .gpu
+        case .charger: .charger
         case .ssd: .ssd
         case .wifi: .wifi
-        case .charger: .charger
         case .battery: .battery
         }
     }
+    var feminine: Bool { self == .gpu || self == .battery }
     var about: String {
         switch self {
-        case .fan: "Saca el calor del chip: mete aire por los lados y lo expulsa junto a la bisagra."
-        case .chip: "Procesador, gráfica y memoria en la misma pieza. Es lo que más calienta."
-        case .ssd: "Donde se guarda todo. Sube al copiar o instalar cosas grandes."
-        case .wifi: "Red y Bluetooth. Sube algo con descargas largas."
-        case .charger: "Circuito de carga, junto a los puertos. Sube mientras carga."
-        case .battery: "Sufre con el calor: mejor por debajo de 35°."
+        case .fan: "Saca el calor del chip y lo expulsa junto a la bisagra."
+        case .cpu: "Lo que más calienta. Sube al exportar, compilar o abrir muchas cosas."
+        case .gpu: "Trabaja en vídeo, juegos y 3D. Comparte chip con el procesador."
+        case .charger: "El circuito que reparte la corriente. Sube mientras carga."
+        case .ssd: "Donde se guardan tus archivos. Sube al copiar cosas grandes."
+        case .wifi: "Red y Bluetooth. Sube con descargas y videollamadas largas."
+        case .battery: "Lo que peor lleva el calor: a la larga le quita capacidad."
+        }
+    }
+    /// Qué hacer cuando está templada o caliente.
+    var advice: String {
+        switch self {
+        case .fan: ""
+        case .cpu: "Es normal con trabajo pesado."
+        case .gpu: "Si no la necesitas, cierra juegos o vídeos."
+        case .charger: "Bajará al terminar de cargar."
+        case .ssd: "Bajará al terminar la copia."
+        case .wifi: "Bajará al terminar la descarga."
+        case .battery: "Deja libres las rejillas y evita la cama o el sol."
+        }
+    }
+}
+
+extension Level {
+    var color: Color {
+        switch self {
+        case .normal: .green
+        case .warm: .orange
+        case .hot: .red
+        }
+    }
+    func word(feminine: Bool) -> String {
+        switch self {
+        case .normal: "Normal"
+        case .warm: feminine ? "Templada" : "Templado"
+        case .hot: "Caliente"
         }
     }
 }
 
 // MARK: - Color y mapa de calor
 
-/// De azul frío a rojo sobre azul noche, de 28° a 95°.
+/// La única escala de temperatura de Brisa: de azul (34°) a rojo (95°).
 private let palette: [(t: Double, r: Double, g: Double, b: Double)] = [
-    (28, 5, 16, 28), (34, 31, 95, 208), (47, 53, 198, 232), (62, 255, 214, 10), (76, 255, 106, 0), (95, 255, 45, 32),
+    (34, 31, 95, 208), (47, 53, 198, 232), (62, 255, 214, 10), (76, 255, 106, 0), (95, 255, 45, 32),
 ]
 
 private func rgb(_ temp: Double) -> (Double, Double, Double) {
-    let t = min(95, max(28, temp))
+    let t = min(95, max(34, temp))
     let i = max(1, palette.firstIndex { $0.t >= t } ?? palette.count - 1)
     let (a, b) = (palette[i - 1], palette[i])
     let k = (t - a.t) / (b.t - a.t)
     return (a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
 }
 
-private func infrared(_ temp: Double) -> Color {
+func infrared(_ temp: Double) -> Color {
     let c = rgb(temp)
     return Color(red: c.0 / 255, green: c.1 / 255, blue: c.2 / 255)
 }
 
-private struct Source: Equatable {
-    var rect: CGRect
-    var temp: Double
-    var spread: Double
+// MARK: - Dibujo
+
+/// Temperaturas ya redondeadas: el dibujo solo se rehace cuando cambia alguna.
+private struct Temps: Equatable {
+    private var values: [SensorGroup.Part: Double] = [:]
+
+    init(_ groups: [SensorGroup]) {
+        for group in groups { values[group.part] = group.average.rounded() }
+    }
+
+    subscript(piece: Piece) -> Double? { piece.part.flatMap { values[$0] } }
+
+    func level(_ piece: Piece) -> Level {
+        guard let part = piece.part, let temp = values[part] else { return .normal }
+        return part.level(temp)
+    }
 }
 
-/// Calor continuo: cada pieza irradia alrededor y donde se juntan se mezclan.
-private func thermalImage(_ sources: [Source]) -> CGImage? {
-    let width = 190, height = 100, base = 28.0
-    var pixels = [UInt8](repeating: 255, count: width * height * 4)
-    for y in 0..<height {
-        for x in 0..<width {
-            let px = (Double(x) + 0.5) * 4, py = (Double(y) + 0.5) * 4
-            var sum = 0.0, heat = 0.0, strongest = 0.0
-            for s in sources {
-                let dx = max(s.rect.minX - px, 0, px - s.rect.maxX), dy = max(s.rect.minY - py, 0, py - s.rect.maxY)
-                let w = exp(-(dx * dx + dy * dy) / (s.spread * s.spread))
-                sum += w * w
-                heat += w * w * (s.temp - base)
-                strongest = max(strongest, w)
+private func hex(_ value: Int, _ opacity: Double = 1) -> Color {
+    Color(red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255, blue: Double(value & 255) / 255).opacity(opacity)
+}
+
+private let pipes: (wide: Path, thin: Path) = (
+    Path { $0.move(to: CGPoint(x: 330, y: 112))
+        $0.addCurve(to: CGPoint(x: 276, y: 50), control1: CGPoint(x: 304, y: 108), control2: CGPoint(x: 312, y: 50))
+        $0.addLine(to: CGPoint(x: 164, y: 50)) },
+    Path { $0.move(to: CGPoint(x: 330, y: 140))
+        $0.addCurve(to: CGPoint(x: 272, y: 66), control1: CGPoint(x: 292, y: 138), control2: CGPoint(x: 310, y: 66))
+        $0.addLine(to: CGPoint(x: 170, y: 66)) })
+
+/// Todo lo que no se mueve, salvo las cifras.
+private struct MacDrawing: View, Equatable {
+    var temps: Temps
+    var dark: Bool
+
+    /// Cada color tiene su versión oscura y su versión clara.
+    private func tone(_ night: Int, _ day: Int) -> Color { hex(dark ? night : day) }
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.width / Piece.plane.width, y: size.height / Piece.plane.height)
+            context.translateBy(x: 0, y: Piece.top)
+            chassis(&context)
+            board(&context)
+            heat(&context)
+            cooling(&context)
+            pieces(&context)
+        }
+    }
+
+    private func box(_ context: inout GraphicsContext, _ rect: CGRect, _ radius: CGFloat,
+                     _ fill: GraphicsContext.Shading, stroke: Color? = nil, width: CGFloat = 1) {
+        let path = Path(roundedRect: rect, cornerRadius: radius)
+        context.fill(path, with: fill)
+        if let stroke { context.stroke(path, with: .color(stroke), lineWidth: width) }
+    }
+
+    private func box(_ context: inout GraphicsContext, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ radius: CGFloat,
+                     _ fill: Color, stroke: Color? = nil, width: CGFloat = 1) {
+        box(&context, CGRect(x: x, y: y, width: w, height: h), radius, .color(fill), stroke: stroke, width: width)
+    }
+
+    private func chassis(_ context: inout GraphicsContext) {
+        box(&context, CGRect(x: 6, y: 8, width: 748, height: 514), 34,
+            .linearGradient(Gradient(colors: [tone(0x6D737E, 0xDADDE2), tone(0x3A3F48, 0xB4B9C2)]), startPoint: CGPoint(x: 0, y: 8), endPoint: CGPoint(x: 0, y: 522)))
+        box(&context, 10, 12, 740, 506, 30, tone(0x0A0D13, 0xF5F6F8))
+        box(&context, 130, 12, 500, 11, 5, tone(0x161B24, 0xD5D8DE))
+        for x0 in [152.0, 468] { for k in 0..<16 { box(&context, x0 + Double(k) * 9, 14, 4, 7, 2, tone(0x03050A, 0x8B919C)) } }
+        // Altavoces y trackpad, muy discretos.
+        var dots = Path()
+        for x0 in [34.0, 680] {
+            for r in 0..<22 { for c in 0..<5 {
+                dots.addEllipse(in: CGRect(x: x0 + Double(c * 11 + (r % 2) * 5) - 1.8, y: 248.2 + Double(r) * 11.5, width: 3.6, height: 3.6))
+            } }
+        }
+        context.fill(dots, with: .color(tone(0x1D232E, 0xC9CDD4)))
+        box(&context, CGRect(x: 252, y: 376, width: 256, height: 128), 12, .color(.clear), stroke: tone(0x232A36, 0xCDD1D8), width: 1.4)
+    }
+
+    private func board(_ context: inout GraphicsContext) {
+        var path = Path()
+        path.move(to: CGPoint(x: 128, y: 62))
+        for p in [(300, 62), (300, 74), (734, 74)] { path.addLine(to: CGPoint(x: p.0, y: p.1)) }
+        path.addQuadCurve(to: CGPoint(x: 744, y: 84), control: CGPoint(x: 744, y: 74))
+        path.addLine(to: CGPoint(x: 744, y: 202))
+        path.addQuadCurve(to: CGPoint(x: 734, y: 212), control: CGPoint(x: 744, y: 212))
+        path.addLine(to: CGPoint(x: 312, y: 212))
+        path.addQuadCurve(to: CGPoint(x: 292, y: 218), control: CGPoint(x: 300, y: 212))
+        path.addCurve(to: CGPoint(x: 138, y: 218), control1: CGPoint(x: 260, y: 236), control2: CGPoint(x: 170, y: 236))
+        path.addQuadCurve(to: CGPoint(x: 128, y: 200), control: CGPoint(x: 128, y: 210))
+        path.closeSubpath()
+        context.fill(path, with: .color(tone(0x0E1D1D, 0xDCEBE5)))
+        context.stroke(path, with: .color(tone(0x1F3A37, 0xAECBC0)), lineWidth: 1.2)
+    }
+
+    /// El resplandor del chip, del color de su temperatura.
+    private func heat(_ context: inout GraphicsContext) {
+        var layer = context
+        layer.clip(to: Path(roundedRect: CGRect(x: 10, y: 12, width: 740, height: 506), cornerRadius: 30))
+        func glow(_ x: CGFloat, _ y: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ temp: Double?, _ opacity: Double) {
+            guard let temp else { return }
+            let color = infrared(temp)
+            var one = layer
+            one.translateBy(x: x, y: y)
+            one.scaleBy(x: 1, y: ry / rx)
+            one.fill(Path(ellipseIn: CGRect(x: -rx, y: -rx, width: rx * 2, height: rx * 2)),
+                     with: .radialGradient(Gradient(colors: [color.opacity(opacity), color.opacity(0)]),
+                                           center: .zero, startRadius: 0, endRadius: rx))
+        }
+        glow(414, 144, 190, 130, temps[.cpu], dark ? 0.42 : 0.34)
+        glow(226, 52, 110, 44, temps[.cpu].map { $0 - 8 }, dark ? 0.4 : 0.32)
+    }
+
+    private func cooling(_ context: inout GraphicsContext) {
+        context.stroke(pipes.wide, with: .color(tone(0xB9774A, 0xC4845A)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+        context.stroke(pipes.thin, with: .color(tone(0xB9774A, 0xC4845A)), style: StrokeStyle(lineWidth: 6, lineCap: .round))
+        for k in 0..<15 { box(&context, 160 + Double(k) * 8.4, 30, 4, 30, 1.5, tone(0x8D6148, 0xC79674)) }
+        let c = Piece.fanCenter
+        for (radius, fill, stroke) in [(76.0, tone(0x141A24, 0xE4E7EC), tone(0x3B4452, 0xAEB4BF)), (65, tone(0x06080C, 0xD2D6DE), tone(0x06080C, 0xD2D6DE))] {
+            box(&context, CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2), radius,
+                .color(fill), stroke: stroke, width: 1.5)
+        }
+    }
+
+    private func pieces(_ context: inout GraphicsContext) {
+        // Puertos de carga.
+        for y in [112.0, 148] {
+            box(&context, 6, y, 13, 26, 4, tone(0x03050A, 0xFFFFFF), stroke: hex(0x8D95A2), width: 1.2)
+            box(&context, 19, y + 10.5, 15, 5, 0, tone(0x2C3441, 0xAEB4BF))
+        }
+        // El chip: procesador, gráfica y memoria. De la memoria no hay sensor, así que queda en gris.
+        box(&context, 310, 82, 244, 124, 14, tone(0x1B212B, 0xE6E8ED), stroke: hex(0xB39662), width: 1.4)
+        box(&context, 528, 92, 18, 104, 5, tone(0x11151D, 0xD8DBE2), stroke: tone(0x3A4250, 0xBBC0CA))
+        var turned = context
+        turned.translateBy(x: 537, y: 144)
+        turned.rotate(by: .degrees(-90))
+        turned.draw(Text("RAM").font(.system(size: 11, weight: .semibold)).foregroundStyle(tone(0x8791A2, 0x556070)), at: .zero)
+
+        for piece in [Piece.cpu, .gpu, .charger, .ssd, .wifi] {
+            box(&context, piece.rect, piece.radius, .color(tone(0x0D1118, 0xFFFFFF)))
+            guard let temp = temps[piece] else {
+                box(&context, piece.rect, piece.radius, .color(.clear), stroke: tone(0x3A4250, 0xBBC0CA), width: 1.4)
+                continue
             }
-            let c = rgb(base + (sum > 0 ? heat / sum * strongest : 0))
-            let i = (y * width + x) * 4
-            pixels[i] = UInt8(c.0); pixels[i + 1] = UInt8(c.1); pixels[i + 2] = UInt8(c.2)
+            let color = infrared(temp)
+            box(&context, piece.rect, piece.radius,
+                .linearGradient(Gradient(colors: [color.opacity(dark ? 0.42 : 0.38), color.opacity(0.14)]),
+                                startPoint: CGPoint(x: 0, y: piece.rect.minY), endPoint: CGPoint(x: 0, y: piece.rect.maxY)),
+                stroke: color, width: 1.6)
+        }
+        // La batería solo se enciende si está templada.
+        for cell in Piece.cells {
+            box(&context, cell, 12, .color(tone(0x121720, 0xE7E9ED)), stroke: tone(0x252D3A, 0xC8CCD4), width: 1.2)
+            if temps.level(.battery) > .normal, let temp = temps[.battery] {
+                box(&context, cell, 12, .color(infrared(temp).opacity(dark ? 0.16 : 0.22)), stroke: infrared(temp).opacity(0.8), width: 1.4)
+            }
         }
     }
-    guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-}
-
-private func sources(_ groups: [SensorGroup]) -> [Source] {
-    func group(_ part: SensorGroup.Part) -> SensorGroup? { groups.first { $0.part == part } }
-    var all: [Source] = []
-    if let cpu = group(.cpu) {
-        // Un punto por sensor, repartidos por el chip (el reparto es ilustrativo).
-        let columns = 5, rows = max(1, (cpu.sensors.count + columns - 1) / columns)
-        let w = Piece.die.width / Double(columns), h = Piece.die.height / Double(rows)
-        for (i, sensor) in cpu.sensors.enumerated() {
-            let rect = CGRect(x: Piece.die.minX + Double(i % columns) * w, y: Piece.die.minY + Double(i / columns) * h, width: w, height: h)
-            all.append(Source(rect: rect, temp: sensor.temp, spread: 36))
-        }
-        // El tubo de calor lleva parte del calor hasta el disipador.
-        let hot = cpu.average
-        for (i, p) in [CGPoint(x: 344, y: 120), CGPoint(x: 322, y: 74), CGPoint(x: 292, y: 50)].enumerated() {
-            all.append(Source(rect: CGRect(origin: p, size: .zero), temp: hot - Double(i + 1) * 4, spread: 16))
-        }
-        all.append(Source(rect: CGRect(x: 170, y: 42, width: 118, height: 10), temp: hot - 16, spread: 18))
-    }
-    if let gpu = group(.gpu) { Piece.ram.forEach { all.append(Source(rect: $0, temp: gpu.average, spread: 36)) } }
-    if let ssd = group(.ssd) { Piece.nand.forEach { all.append(Source(rect: $0, temp: ssd.average, spread: 44)) } }
-    if let wifi = group(.wifi) { all.append(Source(rect: Piece.wifi.rect.insetBy(dx: 24, dy: 20), temp: wifi.average, spread: 46)) }
-    if let charger = group(.charger) { all.append(Source(rect: CGRect(x: 57, y: 96, width: 40, height: 60), temp: charger.average, spread: 46)) }
-    if let battery = group(.battery) { Piece.cells.forEach { all.append(Source(rect: $0.insetBy(dx: 12, dy: 12), temp: max(34, battery.average), spread: 42)) } }
-    return all
 }
 
 // MARK: - Vista
 
 struct ScannerView: View {
-    /// En el popover no caben los nombres sobre el dibujo.
+    /// En el popover de la barra de menús las piezas son pequeñas: nombres cortos.
     var compact = false
+    /// La pieza con el desplegable abierto. La guarda quien contiene la vista, para que Escape lo cierre antes que ella.
+    @Binding var selected: Piece?
     @Environment(Monitor.self) private var monitor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var groups: [SensorGroup] = []
-    @State private var image: CGImage?
-    @State private var selected = Piece.chip
-    @State private var allSensors = false
+    @State private var popoverHeight: CGFloat = 0
+    @State private var drawingHeight: CGFloat = 0
 
     var body: some View {
         let fan = monitor.snapshot?.fan
-        VStack(alignment: .leading, spacing: 10) {
-            scanner(fan)
+        let temps = Temps(groups)
+        VStack(alignment: .leading, spacing: 12) {
+            status(temps)
+            scanner(temps, fan).zIndex(1)
             HStack(spacing: 8) {
                 Text("34°")
-                LinearGradient(stops: palette.dropFirst().map { .init(color: infrared($0.t), location: ($0.t - 34) / 61) },
+                LinearGradient(stops: palette.map { .init(color: infrared($0.t), location: ($0.t - 34) / 61) },
                                startPoint: .leading, endPoint: .trailing)
-                    .frame(height: 6).clipShape(.capsule)
+                    .frame(height: 4).clipShape(.capsule)
                 Text("95°")
             }
             .font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                figure("Giro", fan.map { "\($0.rpm.rpmText) rpm" } ?? "—")
-                figure("Potencia", fan?.word ?? "—")
-                figure("Manda", monitor.control.active ? "Brisa" : "macOS")
-            }
-            info(fan)
-            Text("Toca una pieza. Temperaturas reales; la forma y la posición son orientativas.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Pulsa una pieza para ver más. La forma y la posición son orientativas.")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
         }
+        // Lo que el desplegable asome por abajo, se puede alcanzar desplazando.
+        .padding(.bottom, overflow)
         .task {
             while !Task.isCancelled {
                 let new = monitor.parts()
-                if new != groups {
-                    groups = new
-                    image = thermalImage(sources(new))
-                }
+                if new != groups { groups = new }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
     }
 
-    private func group(_ part: SensorGroup.Part?) -> SensorGroup? { groups.first { $0.part == part } }
-
-    private func figure(_ title: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .padding(.vertical, 8).padding(.horizontal, 6)
-        .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
+    private var overflow: CGFloat {
+        guard let selected else { return 0 }
+        let top = (selected.rect.maxY + Piece.top) / Piece.plane.height * drawingHeight + 10
+        return max(0, top + popoverHeight - drawingHeight - 40)
     }
 
-    private func scanner(_ fan: FanReading?) -> some View {
+    private func group(_ part: SensorGroup.Part?) -> SensorGroup? { groups.first { $0.part == part } }
+
+    /// Una frase con lo que pasa, antes de mirar el dibujo.
+    private func status(_ temps: Temps) -> some View {
+        let notable = Piece.allCases.filter { temps.level($0) > .normal }
+        let hot = notable.filter { temps.level($0) == .hot }
+        let warm = notable.filter { temps.level($0) == .warm }
+        func list(_ pieces: [Piece]) -> String {
+            pieces.enumerated().map { $0.offset == 0 || $0.element == .ssd ? $0.element.title : $0.element.title.lowercased(with: nil) }
+                .formatted(.list(type: .and).locale(Locale(identifier: "es_ES")))
+        }
+        let level = hot.first.map { _ in Level.hot } ?? warm.first.map { _ in Level.warm } ?? .normal
+        let title: String
+        let detail: String
+        if groups.isEmpty {
+            title = "Leyendo sensores…"
+            detail = " "
+        } else if !hot.isEmpty {
+            title = hot.count == 1 ? "\(hot[0].title): \(Level.hot.word(feminine: false).lowercased())" : "\(hot.count) piezas calientes"
+            detail = hot.count > 1 ? "\(list(hot))." : warm.isEmpty ? "El resto, con normalidad." : "Además: \(list(warm))."
+        } else if !warm.isEmpty {
+            title = warm.count == 1 ? "\(warm[0].title): \(Level.warm.word(feminine: warm[0].feminine).lowercased())" : "\(warm.count) piezas templadas"
+            detail = warm.count > 1 ? "\(list(warm))." : "El resto, con normalidad."
+        } else {
+            title = "Todo normal"
+            detail = "Ninguna pieza está templada."
+        }
+        return HStack(spacing: 10) {
+            Circle().fill(groups.isEmpty ? Color.secondary : level.color).frame(width: 10, height: 10).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            Text(monitor.control.active ? "Manda Brisa" : "Manda macOS")
+                .font(.caption).foregroundStyle(.secondary).fixedSize()
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .overlay(Capsule().strokeBorder(.quaternary))
+        }
+        .contentTransition(.opacity)
+        .animation(Motion.change, value: title)
+    }
+
+    private func scanner(_ temps: Temps, _ fan: FanReading?) -> some View {
         let rpm = fan.map { $0.rpm < 100 ? 0 : $0.rpm } ?? 0
-        let chip = group(.cpu)?.average ?? 40
-        return ZStack {
-            infrared(28)
-            if let image {
-                Image(decorative: image, scale: 1).resizable().interpolation(.high)
-            }
-            Canvas { context, size in
-                context.scaleBy(x: size.width / Piece.plane.width, y: size.height / Piece.plane.height)
-                outlines(&context)
-            }
-            // Lo que se mueve lo anima Core Animation: la app no gasta CPU por fotograma.
-            MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, (chip / 4).rounded() * 4))), still: reduceMotion)
-                .accessibilityHidden(true)
-            GeometryReader { geo in
-                let k = geo.size.width / Piece.plane.width
+        return GeometryReader { geo in
+            let k = geo.size.width / Piece.plane.width
+            let frame = { (rect: CGRect) in CGRect(x: rect.minX * k, y: (rect.minY + Piece.top) * k, width: rect.width * k, height: rect.height * k) }
+            ZStack(alignment: .topLeading) {
+                MacDrawing(temps: temps, dark: colorScheme == .dark).equatable()
+                    .accessibilityHidden(true)
+                // Lo que se mueve lo anima Core Animation: la app no gasta CPU por fotograma.
+                MotionLayers(rpm: rpm, hot: NSColor(infrared(max(66, ((temps[.cpu] ?? 40) / 4).rounded() * 4))), still: reduceMotion, dark: colorScheme == .dark)
+                    .accessibilityHidden(true)
+                readings(temps, fan, k: k, frame: frame).allowsHitTesting(false).accessibilityHidden(true)
+                // Con un desplegable abierto, el resto se oscurece; pulsar fuera lo cierra.
+                Dim(area: frame(CGRect(x: 6, y: 8, width: 748, height: 514)), areaRadius: 34 * k,
+                    hole: selected.map { frame($0.rect) }, radius: (selected?.radius ?? 0) * k)
+                    .fill(Color.black.opacity(selected == nil ? 0 : colorScheme == .dark ? 0.55 : 0.22), style: FillStyle(eoFill: true))
+                    .contentShape(.rect)
+                    .onTapGesture { select(nil) }
+                    .allowsHitTesting(selected != nil)
+                    .accessibilityHidden(true)
                 ForEach(Piece.allCases, id: \.self) { piece in
-                    Button { selected = piece } label: { Color.clear.contentShape(.rect) }
-                        .buttonStyle(.plain)
-                        .frame(width: piece.rect.width * k, height: piece.rect.height * k)
-                        .position(x: piece.rect.midX * k, y: piece.rect.midY * k)
-                        .accessibilityLabel("\(piece.title) \(value(piece, fan))")
-                    labels(piece, fan)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    let r = frame(piece.rect)
+                    Button { select(selected == piece ? nil : piece) } label: { Color.clear }
+                        .buttonStyle(PieceStyle(radius: piece.radius * k, selected: selected == piece))
+                        .frame(width: r.width, height: r.height)
+                        .position(x: r.midX, y: r.midY)
+                        .accessibilityLabel("\(piece.title) \(value(piece, temps, fan))")
+                        .accessibilityHint("Muestra más información")
+                }
+                if let selected {
+                    popover(selected, temps, fan, around: frame(selected.rect), width: geo.size.width)
+                        .id(selected)
                 }
             }
         }
         .aspectRatio(Piece.plane.width / Piece.plane.height, contentMode: .fit)
-        .clipShape(.rect(cornerRadius: 16))
-        .environment(\.colorScheme, .dark)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { drawingHeight = $0 }
     }
 
-    private func value(_ piece: Piece, _ fan: FanReading?) -> String {
-        if piece == .fan { return fan.map { "\($0.rpm.rpmText) rpm" } ?? "—" }
-        return group(piece.part)?.average.degrees ?? "—"
+    private func select(_ piece: Piece?) {
+        withAnimation(reduceMotion ? Motion.change : Motion.pop) { selected = piece }
     }
 
-    /// Cifra grande sobre la pieza y nombre pequeño debajo, sin cajas ni guías.
-    private func labels(_ piece: Piece, _ fan: FanReading?) -> some View {
-        GeometryReader { geo in
-            let k = geo.size.width / Piece.plane.width
-            let on = piece == selected
-            // Las rpm ya están en «Giro»: sobre el ventilador no se repiten.
-            if piece != .fan {
-                Text(value(piece, fan))
-                    .font(.system(size: compact ? 14 : 23, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.55), radius: 2)
-                    .position(x: piece.valuePoint.x * k, y: piece.valuePoint.y * k)
-            }
-            Text(piece.title)
-                .font(.system(size: compact ? 9 : 11, weight: on ? .bold : .medium))
-                .foregroundStyle(.white.opacity(on ? 1 : 0.7))
-                .shadow(color: .black.opacity(0.6), radius: 2)
-                .fixedSize()
-                .position(x: piece.namePoint.x * k, y: piece.namePoint.y * k)
-        }
-    }
-
-    private func outlines(_ context: inout GraphicsContext) {
-        let ink = Color(red: 0.56, green: 0.85, blue: 1)
-        func shape(_ rect: CGRect, _ radius: CGFloat, _ color: Color, fill: Color = .clear, width: CGFloat = 1.4) {
-            let path = Path(roundedRect: rect, cornerRadius: radius)
-            context.fill(path, with: .color(fill))
-            context.stroke(path, with: .color(color), lineWidth: width)
-        }
-
-        // Carcasa y aletas del disipador.
-        shape(CGRect(x: 14, y: 20, width: 732, height: 362), 28, ink.opacity(0.45), width: 2)
-        for x in stride(from: 170.0, to: 292, by: 9) { shape(CGRect(x: x, y: 38, width: 5, height: 18), 1, ink.opacity(0.5)) }
-        // Tubo de calor, del chip a las aletas.
-        let pipe = Path {
-            $0.move(to: CGPoint(x: 342, y: 126))
-            $0.addCurve(to: CGPoint(x: 290, y: 48), control1: CGPoint(x: 316, y: 126), control2: CGPoint(x: 336, y: 48))
-            $0.addLine(to: CGPoint(x: 172, y: 48))
-        }
-        let chip = group(.cpu)?.average ?? 40
-        context.stroke(pipe, with: .color(infrared(chip).opacity(0.9)), style: StrokeStyle(lineWidth: 9, lineCap: .round))
-        // Ventilador y recuadros de las piezas; la elegida, con borde blanco.
-        for piece in Piece.allCases {
-            let on = piece == selected
-            let edge = on ? Color.white : (piece == .fan ? ink.opacity(0.7) : .white.opacity(0.22))
-            shape(piece.rect, piece == .fan ? piece.rect.width / 2 : 18, edge,
-                  fill: piece == .fan ? Color(red: 0.02, green: 0.06, blue: 0.11).opacity(0.7) : .black.opacity(0.22),
-                  width: on ? 3 : 1.4)
-        }
-    }
-
-    private func info(_ fan: FanReading?) -> some View {
-        let group = group(selected.part)
-        let gpu = selected == .chip ? self.group(.gpu) : nil
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(selected.title).font(.headline)
-                Spacer()
-                if let group {
-                    Text("media \(group.average.degrees) · máximo \(group.hottest.degrees)")
-                } else if selected == .fan, let fan {
-                    Text("máximo \(fan.maxRPM.rpmText) rpm")
-                }
-            }
-            .font(.callout).monospacedDigit()
-            Text(selected.about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if selected == .chip {
-                DisclosureGroup("Ver sensor a sensor", isExpanded: $allSensors) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sensors("Procesador", group)
-                        sensors("Gráfica", gpu)
+    /// La cifra y el nombre dentro de cada pieza, y un punto en las que están templadas o calientes.
+    private func readings(_ temps: Temps, _ fan: FanReading?, k: CGFloat, frame: @escaping (CGRect) -> CGRect) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Piece.allCases, id: \.self) { piece in
+                let r = frame(piece.rect)
+                if piece == .fan {
+                    VStack(spacing: -1) {
+                        Text(fan.map { $0.rpm.rpmText } ?? "—").font(.system(size: max(9, 17 * k), weight: .bold)).monospacedDigit()
+                        Text("rpm").font(.system(size: max(7, 11 * k))).foregroundStyle(.primary.opacity(0.62))
                     }
-                    .padding(.top, 6)
+                    .position(x: r.midX, y: r.midY)
+                } else {
+                    let big: CGFloat = piece == .cpu || piece == .gpu ? 34 : 29
+                    VStack(spacing: 1) {
+                        Text(temps[piece]?.degrees ?? "—")
+                            .font(.system(size: max(11, big * k), weight: .bold)).monospacedDigit()
+                        Text(compact ? piece.shortTitle : piece.title)
+                            .font(.system(size: max(8, 14 * k), weight: .medium)).foregroundStyle(.primary.opacity(0.75))
+                    }
+                    .fixedSize()
+                    .position(x: r.midX, y: r.midY)
+                    if temps.level(piece) > .normal {
+                        Circle().fill(temps.level(piece).color)
+                            .overlay(Circle().strokeBorder(colorScheme == .dark ? hex(0x0A0D13) : .white, lineWidth: 2))
+                            .frame(width: max(9, 16 * k), height: max(9, 16 * k))
+                            .position(x: r.maxX, y: r.minY)
+                    }
                 }
-                .font(.callout)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .foregroundStyle(colorScheme == .dark ? .white : hex(0x14181F))
     }
 
-    @ViewBuilder private func sensors(_ title: String, _ group: SensorGroup?) -> some View {
-        if let group {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 30), spacing: 4)], spacing: 4) {
-                ForEach(group.sensors) { sensor in
-                    Text("\(Int(sensor.temp.rounded()))")
-                        .font(.caption2).bold().monospacedDigit()
-                        .foregroundStyle((44..<84).contains(sensor.temp) ? .black : .white)
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                        .background(infrared(sensor.temp), in: .rect(cornerRadius: 4))
-                        .help(sensor.id)
-                }
+    private func value(_ piece: Piece, _ temps: Temps, _ fan: FanReading?) -> String {
+        if piece == .fan { return fan.map { "\($0.rpm.rpmText) rpm" } ?? "—" }
+        guard let temp = temps[piece] else { return "sin dato" }
+        return "\(temp.degrees), \(temps.level(piece).word(feminine: piece.feminine).lowercased())"
+    }
+
+    private func popover(_ piece: Piece, _ temps: Temps, _ fan: FanReading?, around r: CGRect, width: CGFloat) -> some View {
+        let w = min(272, width)
+        let x = min(max(0, r.midX - w / 2), width - w)
+        let arrow = min(max(18, r.midX - x), w - 18)
+        let card = PiecePopover(piece: piece, group: group(piece.part), fan: piece == .fan ? fan : nil,
+                                brisa: monitor.control.active, arrowX: arrow) { select(nil) }
+            .frame(width: w)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { popoverHeight = $0 }
+        let anchor = UnitPoint(x: arrow / w, y: 0)
+        return card.offset(x: x, y: r.maxY + 4)
+        .transition(reduceMotion ? .opacity
+                    : .asymmetric(insertion: .scale(scale: 0.86, anchor: anchor).combined(with: .opacity), removal: .opacity))
+    }
+}
+
+/// La carcasa menos el hueco de la pieza elegida.
+private struct Dim: Shape {
+    var area: CGRect
+    var areaRadius: CGFloat
+    var hole: CGRect?
+    var radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var path = Path(roundedRect: area, cornerRadius: areaRadius)
+        if let hole { path.addRoundedRect(in: hole, cornerSize: CGSize(width: radius, height: radius)) }
+        return path
+    }
+}
+
+/// La pieza se ilumina al pasar el ratón, se hunde al pulsarla y, elegida, se rodea de blanco.
+private struct PieceStyle: ButtonStyle {
+    var radius: CGFloat
+    var selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        PieceBody(configuration: configuration, style: self)
+    }
+
+    private struct PieceBody: View {
+        let configuration: Configuration
+        let style: PieceStyle
+        @State private var hovering = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: style.radius)
+            configuration.label
+                .background(Color.primary.opacity(configuration.isPressed ? 0.16 : hovering ? 0.08 : 0), in: shape)
+                .overlay(shape.strokeBorder(Color.primary, lineWidth: style.selected ? 2 : 0))
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+                .animation(Motion.press, value: configuration.isPressed)
+                .animation(Motion.press, value: hovering)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+// MARK: - Desplegable
+
+private struct PiecePopover: View {
+    var piece: Piece
+    var group: SensorGroup?
+    var fan: FanReading?
+    var brisa: Bool
+    var arrowX: CGFloat
+    var close: () -> Void
+    /// Pasa a true al aparecer: de ahí salen las entradas. Las lecturas que cambian después no se animan.
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var fill: Color { colorScheme == .dark ? hex(0x212126) : .white }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let fan {
+                fanRows(fan)
+            } else if let part = piece.part, let group {
+                zones(part, group.average).modifier(rise(0))
+                sensors(part, group).modifier(rise(1))
+            } else {
+                Text("Este Mac no da la temperatura de esta pieza.").modifier(rise(0))
+            }
+            explanation.modifier(rise(3))
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(fill, in: .rect(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12)))
+        .overlay(alignment: .topLeading) {
+            Rectangle().fill(fill)
+                .frame(width: 12, height: 12)
+                .rotationEffect(.degrees(45))
+                .offset(x: arrowX - 6, y: -6)
+        }
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.55 : 0.2), radius: 18, y: 12)
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(piece.title)
+        .onAppear { shown = true }
+    }
+
+    /// Cada bloque entra un poco después que el anterior.
+    private func rise(_ order: Int) -> Rise {
+        Rise(shown: shown, delay: 0.06 + 0.05 * Double(order), still: reduceMotion)
+    }
+
+    private func grow(_ delay: Double) -> Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.32).delay(delay)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(piece.title).font(.headline).foregroundStyle(.primary)
+            Spacer()
+            if let fan {
+                badge(.cyan, fan.word.prefix(1).uppercased() + fan.word.dropFirst())
+            } else if let part = piece.part, let group {
+                let level = part.level(group.average)
+                badge(level.color, level.word(feminine: piece.feminine))
+            }
+            Button(action: close) { Image(systemName: "xmark").font(.caption.bold()).frame(width: 22, height: 22) }
+                .buttonStyle(.plain)
+                .background(Color.primary.opacity(0.1), in: .circle)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Cerrar")
+        }
+    }
+
+    private func badge(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(text).foregroundStyle(.primary)
+        }
+    }
+
+    /// Dónde cae la temperatura entre normal, templada y caliente.
+    private func zones(_ part: SensorGroup.Part, _ temp: Double) -> some View {
+        let fraction = { (t: Double) in
+            CGFloat(min(1, max(0, (t - part.range.lowerBound) / (part.range.upperBound - part.range.lowerBound))))
+        }
+        let (warm, hot) = (fraction(part.limits.warm), fraction(part.limits.hot))
+        return GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .topLeading) {
+                Capsule().fill(Level.normal.color.opacity(0.45)).frame(width: w * warm - 1, height: 6)
+                Capsule().fill(Level.warm.color.opacity(0.5)).frame(width: w * (hot - warm) - 2, height: 6).offset(x: w * warm + 1)
+                Capsule().fill(Level.hot.color.opacity(0.5)).frame(width: w * (1 - hot) - 1, height: 6).offset(x: w * hot + 1)
+                Capsule().fill(Color.primary).frame(width: 4, height: 12)
+                    .offset(x: (shown || reduceMotion ? fraction(temp) * w : 0) - 2, y: -3)
+                    .animation(grow(0.06), value: shown)
+                Text(part.limits.warm.degrees).position(x: w * warm, y: 16)
+                Text(part.limits.hot.degrees).position(x: w * hot, y: 16)
             }
         }
+        .font(.caption2)
+        .frame(height: 24)
+        .accessibilityElement()
+        .accessibilityLabel("Templada desde \(part.limits.warm.degrees), caliente desde \(part.limits.hot.degrees)")
+    }
+
+    /// Una barra por sensor. Con muchos, las cifras no caben y quedan en la ayuda de cada una.
+    private func sensors(_ part: SensorGroup.Part, _ group: SensorGroup) -> some View {
+        let count = group.sensors.count
+        let labels = count <= 10
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(count == 1 ? "1 sensor" : "\(count) sensores")
+                Spacer()
+                if count > 1 {
+                    Text("\(labels ? "" : "mínimo \(group.sensors.map(\.temp).min()?.degrees ?? "—") · ")máximo \(group.hottest.degrees)")
+                }
+            }
+            .monospacedDigit()
+            if count > 1 {
+                HStack(alignment: .bottom, spacing: labels ? 4 : 1) {
+                    ForEach(Array(group.sensors.enumerated()), id: \.element.id) { i, sensor in
+                        let height = max(6, min(1, (sensor.temp - part.range.lowerBound) / (part.range.upperBound - part.range.lowerBound)) * 44)
+                        VStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: labels ? 3 : 1.5)
+                                .fill(infrared(sensor.temp))
+                                .frame(maxWidth: 22)
+                                .frame(height: height)
+                                .scaleEffect(y: shown || reduceMotion ? 1 : 0, anchor: .bottom)
+                                .animation(grow(0.08 + 0.14 * Double(i) / Double(count)), value: shown)
+                            if labels {
+                                Text("\(Int(sensor.temp.rounded()))").font(.caption2).monospacedDigit()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .help("\(sensor.id): \(sensor.temp.degrees)")
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder private func fanRows(_ fan: FanReading) -> some View {
+        let fraction = min(1, max(0, (fan.rpm - fan.minRPM) / (fan.maxRPM - fan.minRPM)))
+        row("Velocidad", "\(fan.rpm.rpmText) rpm").modifier(rise(0))
+        VStack(spacing: 4) {
+            GeometryReader { geo in
+                Capsule().fill(Color.primary.opacity(0.1))
+                Capsule().fill(.cyan)
+                    .frame(width: shown || reduceMotion ? max(0, geo.size.width * fraction) : 0)
+                    .animation(grow(0.12), value: shown)
+            }
+            .frame(height: 6)
+            HStack {
+                Text("mín. \(fan.minRPM.rpmText)")
+                Spacer()
+                Text("máx. \(fan.maxRPM.rpmText)")
+            }
+            .font(.caption2).monospacedDigit()
+        }
+        .modifier(rise(1))
+        row("Quién manda", brisa ? "Brisa" : "macOS").modifier(rise(2))
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).bold().monospacedDigit().foregroundStyle(.primary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var explanation: some View {
+        let advice: String? = piece.part.flatMap { part in
+            group.map { part.level($0.average) == .normal ? "No hace falta hacer nada." : piece.advice }
+        }
+        let extra = Text(advice.map { " \($0)" } ?? "").foregroundStyle(.primary)
+        return Text("\(Text(piece.about))\(extra)")
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct Rise: ViewModifier {
+    var shown: Bool
+    var delay: Double
+    var still: Bool
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || still ? 1 : 0)
+            .offset(y: shown || still ? 0 : 5)
+            .animation(still ? nil : .smooth(duration: 0.28).delay(delay), value: shown)
     }
 }
 
@@ -339,16 +720,17 @@ private struct MotionLayers: NSViewRepresentable {
     var rpm: Double
     var hot: NSColor
     var still: Bool
+    var dark: Bool
     func makeNSView(context: NSViewRepresentableContext<MotionLayers>) -> MotionView { MotionView() }
     func updateNSView(_ view: MotionView, context: NSViewRepresentableContext<MotionLayers>) {
-        view.update(rpm: rpm, hot: hot, still: still)
+        view.update(rpm: rpm, hot: hot, still: still, dark: dark)
     }
 }
 
 /// Aspas y aire, en coordenadas del plano.
 private final class MotionView: NSView {
     private let root = CALayer()
-    private var state = (rpm: -1.0, hot: NSColor.clear, still: false)
+    private var state = (rpm: -1.0, hot: NSColor.clear, still: false, dark: true)
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -372,11 +754,11 @@ private final class MotionView: NSView {
         CATransaction.commit()
     }
 
-    func update(rpm: Double, hot: NSColor, still: Bool) {
+    func update(rpm: Double, hot: NSColor, still: Bool, dark: Bool) {
         // Rehacer las animaciones da un salto: solo con cambios que se noten.
         guard state.rpm < 0 || abs(rpm - state.rpm) > max(250, state.rpm * 0.08) || (rpm == 0) != (state.rpm == 0)
-                || hot != state.hot || still != state.still else { return }
-        state = (rpm, hot, still)
+                || hot != state.hot || still != state.still || dark != state.dark else { return }
+        state = (rpm, hot, still, dark)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         root.sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -388,21 +770,27 @@ private final class MotionView: NSView {
     }
 
     private func addRotor(rpm: Double) {
+        let c = Piece.fanCenter
         let rotor = CAShapeLayer()
-        rotor.position = Piece.fanCenter
+        rotor.position = CGPoint(x: c.x, y: c.y + Piece.top)
         let blades = CGMutablePath()
-        for i in 0..<9 {
-            let turn = CGAffineTransform(rotationAngle: Double(i) * 2 * .pi / 9)
-            blades.move(to: CGPoint(x: 0, y: -22), transform: turn)
-            blades.addQuadCurve(to: CGPoint(x: 17, y: -60), control: CGPoint(x: 21, y: -36), transform: turn)
+        for i in 0..<29 {
+            let turn = CGAffineTransform(rotationAngle: Double(i) * 2 * .pi / 29)
+            blades.move(to: CGPoint(x: 0, y: -27), transform: turn)
+            blades.addQuadCurve(to: CGPoint(x: 13, y: -61), control: CGPoint(x: 17, y: -43), transform: turn)
         }
-        blades.addEllipse(in: CGRect(x: -19, y: -19, width: 38, height: 38))
         rotor.path = blades
-        rotor.strokeColor = NSColor(red: 0.62, green: 0.89, blue: 1, alpha: 0.95).cgColor
+        rotor.strokeColor = NSColor(hex(state.dark ? 0x8A94A6 : 0x57606E)).cgColor
         rotor.fillColor = nil
-        rotor.lineWidth = 7
+        rotor.lineWidth = 3
         rotor.lineCap = .round
         root.addSublayer(rotor)
+        // El eje, quieto, encima de las aspas: ahí van las rpm.
+        let hub = CAShapeLayer()
+        hub.path = CGPath(ellipseIn: CGRect(x: c.x - 27, y: c.y + Piece.top - 27, width: 54, height: 54), transform: nil)
+        hub.fillColor = NSColor(hex(state.dark ? 0x1D2430 : 0xFFFFFF)).cgColor
+        hub.strokeColor = NSColor(hex(state.dark ? 0x485263 : 0xAEB4BF)).cgColor
+        root.addSublayer(hub)
         guard rpm > 0 else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
         spin.byValue = 2 * Double.pi
@@ -411,41 +799,44 @@ private final class MotionView: NSView {
         rotor.add(spin, forKey: "spin")
     }
 
+    private func dashed(_ path: CGPath, _ color: NSColor, width: CGFloat, dash: [NSNumber], speed: Double) {
+        var shift = CGAffineTransform(translationX: 0, y: Piece.top)
+        let line = CAShapeLayer()
+        line.path = path.copy(using: &shift)
+        line.strokeColor = color.cgColor
+        line.fillColor = nil
+        line.lineWidth = width
+        line.lineCap = .round
+        line.lineDashPattern = dash
+        let period = dash.reduce(0) { $0 + $1.doubleValue }
+        let flow = CABasicAnimation(keyPath: "lineDashPhase")
+        flow.byValue = -period
+        flow.duration = period / speed
+        flow.repeatCount = .infinity
+        line.add(flow, forKey: "flow")
+        root.addSublayer(line)
+    }
+
     private func addAir(rpm: Double, hot: NSColor) {
-        let cold = NSColor(red: 0.35, green: 0.72, blue: 1, alpha: 1)
+        let cold = NSColor(hex(state.dark ? 0x6BC7FF : 0x1E86D6))
         func path(_ a: (Double, Double), _ b: (Double, Double), _ c: (Double, Double), _ d: (Double, Double)) -> CGPath {
             let p = CGMutablePath()
             p.move(to: CGPoint(x: a.0, y: a.1))
             p.addCurve(to: CGPoint(x: d.0, y: d.1), control1: CGPoint(x: b.0, y: b.1), control2: CGPoint(x: c.0, y: c.1))
             return p
         }
-        // Entra frío por el lado hacia el ventilador; sale caliente a través de las aletas.
-        let intake = [
-            path((12, 58), (72, 52), (130, 66), (166, 100)),
-            path((12, 196), (70, 204), (132, 190), (168, 154)),
-        ]
-        let exhaust = [
-            path((188, 66), (178, 46), (176, 30), (170, 4)),
-            path((220, 60), (220, 42), (220, 22), (220, 4)),
-            path((252, 70), (268, 50), (276, 30), (286, 4)),
-        ]
         let speed = 30 + 90 * min(1, rpm / 7000)   // puntos del plano por segundo
-        for (paths, color) in [(intake, cold), (exhaust, hot)] {
-            for track in paths {
-                let line = CAShapeLayer()
-                line.path = track
-                line.strokeColor = color.cgColor
-                line.fillColor = nil
-                line.lineWidth = 5
-                line.lineCap = .round
-                line.lineDashPattern = [3, 17]
-                let flow = CABasicAnimation(keyPath: "lineDashPhase")
-                flow.byValue = -20
-                flow.duration = 20 / speed
-                flow.repeatCount = .infinity
-                line.add(flow, forKey: "air")
-                root.addSublayer(line)
-            }
+        // Entra frío por el lado hacia el ventilador.
+        for track in [path((14, 62), (60, 52), (112, 74), (148, 104)), path((14, 236), (70, 240), (120, 220), (160, 196))] {
+            dashed(track, cold, width: 3.5, dash: [2, 13], speed: speed)
         }
+        // Sale caliente por encima de la bisagra.
+        for (x0, x1) in [(178.0, 162.0), (208, 202), (238, 242), (268, 282)] {
+            dashed(path((x0, 28), (x0, 6), (x1, -8), (x1, -34)), hot, width: 3.5, dash: [2, 13], speed: speed)
+        }
+        // El calor viaja por los tubos, del chip a las aletas.
+        let pulse = NSColor(hex(state.dark ? 0xFFD9A1 : 0xFFF0DA, 0.9))
+        dashed(pipes.wide.cgPath, pulse, width: 3.3, dash: [14, 34], speed: speed)
+        dashed(pipes.thin.cgPath, pulse, width: 1.8, dash: [14, 34], speed: speed)
     }
 }
